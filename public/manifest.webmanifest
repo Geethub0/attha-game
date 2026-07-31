@@ -1,0 +1,19 @@
+{
+  "name": "Attha — Cowrie Board Game",
+  "short_name": "Attha",
+  "description": "Classic cowrie-shell race board game. Stack, capture, and race to heaven.",
+  "start_url": "/attha-game/",
+  "scope": "/attha-game/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1c1410",
+  "theme_color": "#8B5A2B",
+  "icons": [
+    {
+      "src": "/attha-game/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

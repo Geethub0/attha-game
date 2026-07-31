@@ -1,6 +1,21 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Trophy, Users, Star, Skull, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Bot, User, Wifi, WifiOff, Copy, Check, Save, Upload, Undo2, Layers, Hand } from 'lucide-react';
+import { Trophy, Users, Star, Skull, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Bot, User, Wifi, Copy, Check, Save, Upload, Undo2, Layers, HelpCircle, Volume2, VolumeX } from 'lucide-react';
 import Peer from 'peerjs';
+import HowToPlay from './components/HowToPlay';
+import WinOverlay from './components/WinOverlay';
+import * as sfx from './lib/sfx';
+
+function ModeBtn({ onClick, children, className }) {
+  return (
+    <button
+      type="button"
+      onClick={() => { sfx.playTap(); onClick(); }}
+      className={`flex items-center gap-2 rounded-xl px-4 py-3 font-semibold text-white transition active:scale-[0.98] ${className}`}
+    >
+      {children}
+    </button>
+  );
+}
 
 export default function BoardGame() {
   // Each color's path around the board
@@ -122,7 +137,7 @@ export default function BoardGame() {
   const [roomCode, setRoomCode] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [peer, setPeer] = useState(null);
-  const [connection, setConnection] = useState(null);
+  const [, setConnection] = useState(null);
   const [connectionStatus, setConnectionStatus] = useState('disconnected'); // 'disconnected', 'connecting', 'connected'
   const [myColor, setMyColor] = useState(null);
   const [copied, setCopied] = useState(false);
@@ -135,7 +150,22 @@ export default function BoardGame() {
   const [mobileCoinSelected, setMobileCoinSelected] = useState(null); // { coinIndex, isStack }
   const [mobileDestination, setMobileDestination] = useState(null); // position to move to
 
+  const [isRolling, setIsRolling] = useState(false);
+  const [shellFlips, setShellFlips] = useState([0, 0, 0, 0]);
+  const [showHowTo, setShowHowTo] = useState(false);
+  const [soundOn, setSoundOn] = useState(() => !sfx.isMuted());
+  const [lastMovedKey, setLastMovedKey] = useState(null);
+  const lastCpuConfig = useRef({});
+
+  const toggleSound = () => {
+    const next = !soundOn;
+    setSoundOn(next);
+    sfx.setMuted(!next);
+    if (next) sfx.playTap();
+  };
+
   const startGame = (numPlayers, cpuPlayers = {}) => {
+    lastCpuConfig.current = cpuPlayers;
     const selectedColors = numPlayers === 2 ? ['yellow', 'blue'] : allColors;
     setPlayerCount(numPlayers);
     setColors(selectedColors);
@@ -267,8 +297,8 @@ export default function BoardGame() {
       setMessage('Game loaded! ' + (saveData.colors?.[saveData.currentPlayer] || 'yellow') + "'s turn.");
 
       return true;
-    } catch (e) {
-      console.error('Error loading game:', e);
+    } catch {
+      console.error('Error loading game:');
       setMessage('Error loading game!');
       return false;
     }
@@ -295,7 +325,7 @@ export default function BoardGame() {
       try {
         const saveData = JSON.parse(e.target.result);
         loadGame(saveData);
-      } catch (err) {
+      } catch {
         setMessage('Invalid save file!');
       }
     };
@@ -321,7 +351,7 @@ export default function BoardGame() {
   }, []);
 
   // Handle incoming peer messages
-  const handlePeerMessage = useCallback((data) => {
+  const handlePeerMessage = (data) => {
     switch (data.action) {
       case 'gameStart':
         setPlayerCount(2);
@@ -349,13 +379,11 @@ export default function BoardGame() {
         setMessage('Opponent disconnected!');
         break;
     }
-  }, []);
+  };
 
   // Create an online game room (host)
   const createOnlineGame = () => {
-    console.log('Creating online game...');
     const code = generateRoomCode();
-    console.log('Generated room code:', code);
     setRoomCode(code);
     setIsHost(true);
     setConnectionStatus('connecting');
@@ -372,21 +400,17 @@ export default function BoardGame() {
           ]
         }
       });
-      console.log('Peer object created');
 
-    newPeer.on('open', (id) => {
-      console.log('Host peer opened with ID:', id);
+    newPeer.on('open', () => {
       setConnectionStatus('waiting');
       setMessage('Waiting for opponent to join...');
     });
 
     newPeer.on('connection', (conn) => {
-      console.log('Guest is connecting...');
       connectionRef.current = conn;
       setConnection(conn);
 
       conn.on('open', () => {
-        console.log('Connection opened with guest!');
         setConnectionStatus('connected');
         setMessage('Opponent connected! Starting game...');
 
@@ -424,10 +448,10 @@ export default function BoardGame() {
       });
     });
 
-    newPeer.on('error', (err) => {
-      console.error('Peer error:', err);
+    newPeer.on('error', () => {
+      console.error('Peer error');
       setConnectionStatus('disconnected');
-      setMessage(`Connection error: ${err.type}`);
+      setMessage('Connection error. Try again.');
     });
 
     setPeer(newPeer);
@@ -440,12 +464,10 @@ export default function BoardGame() {
 
   // Join an online game room (guest)
   const joinOnlineGame = () => {
-    console.log('Joining online game...');
     if (!joinCode.trim()) {
       setMessage('Please enter a room code!');
       return;
     }
-    console.log('Join code:', joinCode);
 
     setConnectionStatus('connecting');
     setIsHost(false);
@@ -462,7 +484,6 @@ export default function BoardGame() {
           ]
         }
       });
-      console.log('Guest peer object created');
 
     // Set a timeout for connection
     const connectionTimeout = setTimeout(() => {
@@ -474,7 +495,6 @@ export default function BoardGame() {
     }, 15000); // 15 second timeout
 
     newPeer.on('open', () => {
-      console.log('Guest peer opened, connecting to host...');
       const conn = newPeer.connect(`attha-${joinCode.toUpperCase()}`, {
         reliable: true
       });
@@ -483,7 +503,6 @@ export default function BoardGame() {
 
       conn.on('open', () => {
         clearTimeout(connectionTimeout);
-        console.log('Connection opened to host!');
         setConnectionStatus('connected');
         setOnlineMode(true);
         setMessage('Connected! Waiting for game to start...');
@@ -736,6 +755,7 @@ export default function BoardGame() {
       setMessage("Wait for your turn!");
       return;
     }
+    if (isRolling || !canRoll || winner) return;
 
     // Roll the cowrie dice
     const flips = Array(4).fill(0).map(() => Math.random() > 0.5 ? 1 : 0);
@@ -743,57 +763,85 @@ export default function BoardGame() {
     const diceValues = { 4: 8, 3: 3, 2: 2, 1: 1, 0: 4 };
     const result = diceValues[heads];
 
-    const color = colors[currentPlayer];
-    setDiceResult(result);
+    setIsRolling(true);
+    setShellFlips(flips);
+    sfx.playRoll();
+    setDiceResult(null);
     setSelectedCoins([]);
     setSelectedRollIndex(null);
 
-    const isBonusRoll = result === 4 || result === 8;
+    const finishRoll = () => {
+      setIsRolling(false);
+      setDiceResult(result);
 
-    // Count unused bonus rolls (4s and 8s) currently in the pool
-    const unusedBonusCount = unusedRolls.filter(r => r === 4 || r === 8).length;
-    const newUnusedBonusCount = isBonusRoll ? unusedBonusCount + 1 : unusedBonusCount;
+      const color = colors[currentPlayer];
+      const isBonusRoll = result === 4 || result === 8;
 
-    // Check for triple unused bonus penalty (3 unused bonus rolls)
-    if (newUnusedBonusCount >= 3) {
-      setUnusedRolls([]);
-      setConsecutiveBonusCount(0);
-      setCanRoll(true);
-      setMessage(`Triple unused bonus! All moves lost. Roll again!`);
-      return;
-    }
+      // Count unused bonus rolls (4s and 8s) currently in the pool
+      const unusedBonusCount = unusedRolls.filter(r => r === 4 || r === 8).length;
+      const newUnusedBonusCount = isBonusRoll ? unusedBonusCount + 1 : unusedBonusCount;
 
-    // Update consecutive count for UI warning (tracks unused bonuses)
-    setConsecutiveBonusCount(newUnusedBonusCount);
-    const newRolls = [...unusedRolls, result];
-    setUnusedRolls(newRolls);
+      // Check for triple unused bonus penalty (3 unused bonus rolls)
+      if (newUnusedBonusCount >= 3) {
+        setUnusedRolls([]);
+        setConsecutiveBonusCount(0);
+        setCanRoll(true);
+        sfx.playInvalid();
+        setMessage(`Triple unused bonus! All moves lost. Roll again!`);
+        return;
+      }
 
-    // Check if any valid move exists
-    const hasValidMove = canMakeAnyMoveWithRolls(color, newRolls, hasKilled[color]);
+      // Update consecutive count for UI warning (tracks unused bonuses)
+      setConsecutiveBonusCount(newUnusedBonusCount);
+      const newRolls = [...unusedRolls, result];
+      setUnusedRolls(newRolls);
 
-    if (!hasValidMove) {
+      if (isBonusRoll) sfx.playBonus();
+
+      // Check if any valid move exists
+      const hasValidMove = canMakeAnyMoveWithRolls(color, newRolls, hasKilled[color]);
+
+      if (!hasValidMove) {
+        if (isBonusRoll) {
+          setCanRoll(true);
+          setMessage(`Rolled ${result}! No valid moves. Roll again.`);
+        } else {
+          setMessage(`Rolled ${result}! No valid moves. Turn passes.`);
+          setTimeout(() => nextTurn(), 1500);
+        }
+        return;
+      }
+
+      // Auto-select if only one roll available
+      if (newRolls.length === 1) {
+        setSelectedRollIndex(0);
+      }
+
       if (isBonusRoll) {
         setCanRoll(true);
-        setMessage(`Rolled ${result}! No valid moves. Roll again.`);
+        setMessage(`Rolled ${result}! ${newRolls.length === 1 ? 'Tap a coin to move.' : 'Tap a roll, then a coin.'}`);
       } else {
-        setMessage(`Rolled ${result}! No valid moves. Turn passes.`);
-        setTimeout(() => nextTurn(), 1500);
+        setCanRoll(false);
+        setMessage(`Rolled ${result}! ${newRolls.length === 1 ? 'Tap a coin to move.' : 'Tap a roll, then a coin.'}`);
       }
-      return;
-    }
+    };
 
-    // Auto-select if only one roll available
-    if (newRolls.length === 1) {
-      setSelectedRollIndex(0);
-    }
+    setTimeout(finishRoll, 550);
+  };
 
-    if (isBonusRoll) {
-      setCanRoll(true);
-      setMessage(`Rolled ${result}! ${newRolls.length === 1 ? 'Click a coin to move.' : 'Click a roll to select it, then click a coin.'}`);
-    } else {
-      setCanRoll(false);
-      setMessage(`Rolled ${result}! ${newRolls.length === 1 ? 'Click a coin to move.' : 'Click a roll to select it, then click a coin.'}`);
+  const isHome = (row, col) => {
+    return (row === 4 && col === 2) || (row === 2 && col === 4) ||
+           (row === 0 && col === 2) || (row === 2 && col === 0);
+  };
+
+  const isHeaven = (row, col) => row === 2 && col === 2;
+
+  const isStartingSquare = (row, col) => {
+    for (const color of allColors) {
+      const [sr, sc] = startingSquares[color];
+      if (row === sr && col === sc) return true;
     }
+    return false;
   };
 
   // Check if a position is a safe zone
@@ -809,7 +857,7 @@ export default function BoardGame() {
 
   // Check if position is safe for a color
   // Safe zones: all 4 home squares (any color), all 4 starting squares (same as homes), heaven
-  const isPositionSafe = (color, pos) => {
+  const _isPositionSafe = (color, pos) => {
     if (pos === -1 || pos === HEAVEN_POS) return true;
     if (pos < 0 || pos >= paths[color].length) return false;
     const [row, col] = paths[color][pos];
@@ -980,7 +1028,7 @@ export default function BoardGame() {
   };
 
   // Get total of selected rolls (for combining multiple rolls on one coin)
-  const getSelectedRollsTotal = () => {
+  const _getSelectedRollsTotal = () => {
     if (selectedRollIndex === null) return 0;
     // For now, single roll selection. Can be extended for multi-roll selection.
     return unusedRolls[selectedRollIndex];
@@ -1080,7 +1128,6 @@ export default function BoardGame() {
       if (newPos > HEAVEN_POS && currentPos >= INNER_CIRCLE_START) {
         // Wrap around: calculate how many positions past heaven
         // Inner circle has 8 positions (15-22), so we wrap within those
-        const positionsPastHeaven = newPos - HEAVEN_POS;
         // Wrap back to start of inner circle
         newPos = INNER_CIRCLE_START + ((currentPos - INNER_CIRCLE_START + blocksToMove) % 8);
       } else if (newPos > HEAVEN_POS) {
@@ -1224,9 +1271,12 @@ export default function BoardGame() {
         setWinner(color);
         setMessage(`${color.toUpperCase()} WINS!`);
         setUnusedRolls([]);
+        sfx.playWin();
         return;
       }
 
+      sfx.playMove();
+      setLastMovedKey(`${color}-${coinIndices.join(',')}-${newPos}`);
       setMessage(`${numCoins > 1 ? numCoins + ' coins' : 'Coin'} reached heaven!`);
 
       if (newUnusedRolls.length === 0 && !canRoll) {
@@ -1265,14 +1315,20 @@ export default function BoardGame() {
     if (killedOpponent) {
       setCanRoll(true);
       // Note: consecutiveBonusCount already updated above based on remaining unused rolls
+      sfx.playCapture();
+      setLastMovedKey(`${color}-${coinIndices.join(',')}-${newPos}`);
       setMessage(`Captured opponent${stackMsg}! Roll again.`);
       return;
     }
 
     if (newUnusedRolls.length === 0 && !canRoll) {
+      sfx.playMove();
+      setLastMovedKey(`${color}-${coinIndices.join(',')}-${newPos}`);
       setMessage(`Moved ${blocksToMove} blocks${stackMsg}!`);
       setTimeout(() => nextTurn(), 1000);
     } else {
+      sfx.playMove();
+      setLastMovedKey(`${color}-${coinIndices.join(',')}-${newPos}`);
       const rollsLeft = newUnusedRolls.length;
       setMessage(`Moved ${blocksToMove} blocks${stackMsg}! ${rollsLeft > 0 ? `${rollsLeft} roll(s) left.` : ''}${canRoll ? ' Can roll again.' : ''}`);
     }
@@ -1450,9 +1506,6 @@ export default function BoardGame() {
       score += (HEAVEN_POS - currentPos) * 2;
     }
 
-    // Small random factor for variety
-    score += Math.random() * 10;
-
     return score;
   };
 
@@ -1576,7 +1629,7 @@ export default function BoardGame() {
 
   // Effect to trigger computer turn
   useEffect(() => {
-    if (!playerCount || winner) return;
+    if (!playerCount || winner || isRolling) return;
 
     const color = colors[currentPlayer];
     if (computerPlayers[color] && !isComputerThinking) {
@@ -1585,7 +1638,8 @@ export default function BoardGame() {
       }, 400);
       return () => clearTimeout(timer);
     }
-  }, [currentPlayer, computerPlayers, canRoll, unusedRolls, winner, isComputerThinking, playerCount, colors]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- computerTakeTurn uses latest closure state
+  }, [currentPlayer, computerPlayers, canRoll, unusedRolls, winner, isComputerThinking, playerCount, colors, isRolling]);
 
   // ============ END COMPUTER AI LOGIC ============
 
@@ -1646,21 +1700,6 @@ export default function BoardGame() {
     return result;
   };
 
-  const isHome = (row, col) => {
-    return (row === 4 && col === 2) || (row === 2 && col === 4) ||
-           (row === 0 && col === 2) || (row === 2 && col === 0);
-  };
-
-  const isHeaven = (row, col) => row === 2 && col === 2;
-
-  const isStartingSquare = (row, col) => {
-    for (const color of allColors) {
-      const [sr, sc] = startingSquares[color];
-      if (row === sr && col === sc) return true;
-    }
-    return false;
-  };
-
   const isInnerCircleSquare = (row, col) => {
     if (isHome(row, col) || isHeaven(row, col)) return false;
     return row >= 1 && row <= 3 && col >= 1 && col <= 3;
@@ -1683,195 +1722,143 @@ export default function BoardGame() {
   // Player selection screen
   if (playerCount === null) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-gradient-to-br from-purple-900 via-blue-900 to-indigo-900 p-4">
-        <h1 className="text-4xl font-bold text-white mb-8">Attha Board Game</h1>
-        <div className="bg-white rounded-lg shadow-xl p-8 max-w-2xl">
-          <h2 className="text-2xl font-bold text-gray-800 mb-6 text-center flex items-center justify-center gap-2">
-            <Users size={28} /> Select Game Mode
+      <div className="board-grain relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4 py-8">
+        <div className="pointer-events-none absolute inset-0 opacity-30" style={{ backgroundImage: 'url("data:image/svg+xml,%3Csvg width=\'60\' height=\'60\' viewBox=\'0 0 60 60\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cg fill=\'none\' fill-rule=\'evenodd\'%3E%3Cg fill=\'%23c4a574\' fill-opacity=\'0.15\'%3E%3Cpath d=\'M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z\'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")' }} />
+
+        <div className="relative z-10 mb-6 flex w-full max-w-lg items-start justify-between">
+          <div>
+            <p className="text-xs uppercase tracking-[0.25em] text-amber-200/50">Cowrie race</p>
+            <h1 className="attha-display text-5xl font-bold text-amber-50 sm:text-6xl">Attha</h1>
+            <p className="mt-2 max-w-xs text-sm text-amber-100/65">Stack, capture, race to heaven — the classic shell game, rebuilt for play.</p>
+          </div>
+          <div className="flex gap-1">
+            <button type="button" onClick={toggleSound} className="rounded-lg p-2 text-amber-100/70 hover:bg-white/10" aria-label="Toggle sound">
+              {soundOn ? <Volume2 size={20} /> : <VolumeX size={20} />}
+            </button>
+            <button type="button" onClick={() => setShowHowTo(true)} className="rounded-lg p-2 text-amber-100/70 hover:bg-white/10" aria-label="How to play">
+              <HelpCircle size={20} />
+            </button>
+          </div>
+        </div>
+
+        <div className="relative z-10 w-full max-w-lg rounded-2xl border border-amber-700/35 bg-[#2a1c14]/95 p-5 shadow-2xl backdrop-blur sm:p-7">
+          <h2 className="mb-4 flex items-center justify-center gap-2 text-lg font-semibold text-amber-50">
+            <Users size={22} className="text-amber-400" /> Play
           </h2>
 
-          {/* 2 Player Options */}
-          <div className="mb-6">
-            <h3 className="text-lg font-semibold text-gray-700 mb-3 flex items-center gap-2">
-              2 Players <span className="text-sm font-normal text-gray-500">(Yellow vs Blue)</span>
-            </h3>
-            <div className="flex gap-3 flex-wrap">
-              <button
-                onClick={() => startGame(2, {})}
-                className="px-6 py-3 rounded-lg font-bold text-white bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 transition flex items-center gap-2"
-              >
-                <User size={18} /> vs <User size={18} />
-                <span className="text-sm ml-1">Human vs Human</span>
-              </button>
-              <button
-                onClick={() => startGame(2, { blue: true })}
-                className="px-6 py-3 rounded-lg font-bold text-white bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 transition flex items-center gap-2"
-              >
-                <User size={18} /> vs <Bot size={18} />
-                <span className="text-sm ml-1">You vs Computer</span>
-              </button>
-              <button
-                onClick={() => startGame(2, { yellow: true, blue: true })}
-                className="px-6 py-3 rounded-lg font-bold text-white bg-gradient-to-r from-purple-500 to-purple-600 hover:from-purple-600 hover:to-purple-700 transition flex items-center gap-2"
-              >
-                <Bot size={18} /> vs <Bot size={18} />
-                <span className="text-sm ml-1">Watch AI Play</span>
-              </button>
+          <div className="mb-5">
+            <h3 className="mb-2 text-sm font-medium text-amber-200/70">2 players · Yellow vs Blue</h3>
+            <div className="flex flex-wrap gap-2">
+              <ModeBtn onClick={() => startGame(2, {})} className="bg-sky-700 hover:bg-sky-600">
+                <User size={16} /> vs <User size={16} /> Local
+              </ModeBtn>
+              <ModeBtn onClick={() => startGame(2, { blue: true })} className="bg-emerald-700 hover:bg-emerald-600">
+                <User size={16} /> vs <Bot size={16} /> AI
+              </ModeBtn>
+              <ModeBtn onClick={() => startGame(2, { yellow: true, blue: true })} className="bg-amber-800 hover:bg-amber-700">
+                <Bot size={16} /> Watch
+              </ModeBtn>
             </div>
           </div>
 
-          {/* 4 Player Options */}
-          <div className="mb-6">
-            <h3 className="text-lg font-semibold text-gray-700 mb-3 flex items-center gap-2">
-              4 Players <span className="text-sm font-normal text-gray-500">(All Colors)</span>
-            </h3>
-            <div className="flex gap-3 flex-wrap">
-              <button
-                onClick={() => startGame(4, {})}
-                className="px-6 py-3 rounded-lg font-bold text-white bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 transition flex items-center gap-2"
-              >
-                <User size={18} /><User size={18} /><User size={18} /><User size={18} />
-                <span className="text-sm ml-1">All Human</span>
-              </button>
-              <button
-                onClick={() => startGame(4, { green: true, blue: true, red: true })}
-                className="px-6 py-3 rounded-lg font-bold text-white bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 transition flex items-center gap-2"
-              >
-                <User size={18} /> vs <Bot size={18} /><Bot size={18} /><Bot size={18} />
-                <span className="text-sm ml-1">You vs 3 AI</span>
-              </button>
-              <button
-                onClick={() => startGame(4, { yellow: true, green: true, blue: true, red: true })}
-                className="px-6 py-3 rounded-lg font-bold text-white bg-gradient-to-r from-purple-500 to-purple-600 hover:from-purple-600 hover:to-purple-700 transition flex items-center gap-2"
-              >
-                <Bot size={18} /><Bot size={18} /><Bot size={18} /><Bot size={18} />
-                <span className="text-sm ml-1">Watch 4 AI Play</span>
-              </button>
+          <div className="mb-5">
+            <h3 className="mb-2 text-sm font-medium text-amber-200/70">4 players · all colors</h3>
+            <div className="flex flex-wrap gap-2">
+              <ModeBtn onClick={() => startGame(4, {})} className="bg-sky-700 hover:bg-sky-600">
+                All human
+              </ModeBtn>
+              <ModeBtn onClick={() => startGame(4, { green: true, blue: true, red: true })} className="bg-emerald-700 hover:bg-emerald-600">
+                You vs 3 AI
+              </ModeBtn>
+              <ModeBtn onClick={() => startGame(4, { yellow: true, green: true, blue: true, red: true })} className="bg-amber-800 hover:bg-amber-700">
+                Watch 4 AI
+              </ModeBtn>
             </div>
           </div>
 
-          {/* Online Play Section */}
-          <div className="mb-6 border-t pt-4">
-            <h3 className="text-lg font-semibold text-gray-700 mb-3 flex items-center gap-2">
-              <Wifi size={20} className="text-green-500" /> Play Online
-              <span className="text-sm font-normal text-gray-500">(P2P - No server needed!)</span>
+          <div className="mb-5 border-t border-amber-800/50 pt-4">
+            <h3 className="mb-2 flex items-center gap-2 text-sm font-medium text-amber-200/70">
+              <Wifi size={16} className="text-teal-400" /> Online (P2P)
             </h3>
 
             {connectionStatus === 'disconnected' && (
-              <div className="flex gap-3 flex-wrap">
-                <button
-                  onClick={createOnlineGame}
-                  className="px-6 py-3 rounded-lg font-bold text-white bg-gradient-to-r from-cyan-500 to-teal-600 hover:from-cyan-600 hover:to-teal-700 transition flex items-center gap-2"
-                >
-                  <Wifi size={18} />
-                  <span>Create Game</span>
-                </button>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    placeholder="Enter code"
-                    value={joinCode}
-                    onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                    maxLength={6}
-                    className="px-4 py-3 rounded-lg border-2 border-gray-300 focus:border-teal-500 focus:outline-none font-mono text-lg w-32 uppercase"
-                  />
-                  <button
-                    onClick={joinOnlineGame}
-                    className="px-6 py-3 rounded-lg font-bold text-white bg-gradient-to-r from-teal-500 to-cyan-600 hover:from-teal-600 hover:to-cyan-700 transition flex items-center gap-2"
-                  >
-                    Join Game
-                  </button>
-                </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <ModeBtn onClick={createOnlineGame} className="bg-teal-700 hover:bg-teal-600">
+                  <Wifi size={16} /> Create
+                </ModeBtn>
+                <input
+                  type="text"
+                  placeholder="CODE"
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                  maxLength={6}
+                  className="w-28 rounded-xl border border-amber-700/50 bg-black/30 px-3 py-3 font-mono text-lg uppercase text-amber-50 outline-none focus:border-teal-500"
+                />
+                <ModeBtn onClick={joinOnlineGame} className="bg-cyan-800 hover:bg-cyan-700">
+                  Join
+                </ModeBtn>
               </div>
             )}
 
             {connectionStatus === 'connecting' && (
-              <div className="flex items-center gap-3 text-gray-600">
-                <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-teal-500"></div>
-                <span>Connecting...</span>
-                <button
-                  onClick={cancelOnlineSetup}
-                  className="px-3 py-1 rounded text-sm text-red-600 hover:bg-red-50"
-                >
-                  Cancel
-                </button>
+              <div className="flex items-center gap-3 text-amber-100/80">
+                <div className="h-5 w-5 animate-spin rounded-full border-2 border-teal-400 border-t-transparent" />
+                <span>Connecting…</span>
+                <button type="button" onClick={cancelOnlineSetup} className="text-sm text-rose-300">Cancel</button>
               </div>
             )}
 
             {connectionStatus === 'waiting' && (
-              <div className="bg-teal-50 border border-teal-200 rounded-lg p-4">
-                <p className="text-gray-700 mb-2">Share this code with your friend:</p>
+              <div className="rounded-xl border border-teal-700/40 bg-teal-950/40 p-4">
+                <p className="mb-2 text-sm text-amber-100/70">Share this code:</p>
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-3xl font-bold text-teal-600 tracking-widest bg-white px-4 py-2 rounded border-2 border-teal-300">
+                  <span className="rounded-lg border border-teal-600/50 bg-black/40 px-4 py-2 font-mono text-3xl font-bold tracking-widest text-teal-300">
                     {roomCode}
                   </span>
-                  <button
-                    onClick={copyRoomCode}
-                    className="p-2 rounded-lg bg-teal-100 hover:bg-teal-200 transition"
-                    title="Copy code"
-                  >
-                    {copied ? <Check size={20} className="text-green-600" /> : <Copy size={20} className="text-teal-600" />}
+                  <button type="button" onClick={copyRoomCode} className="rounded-lg bg-teal-900/60 p-2" title="Copy">
+                    {copied ? <Check size={20} className="text-emerald-400" /> : <Copy size={20} className="text-teal-300" />}
                   </button>
                 </div>
-                <p className="text-sm text-gray-500 mt-2 flex items-center gap-2">
-                  <div className="animate-pulse w-2 h-2 rounded-full bg-yellow-500"></div>
-                  Waiting for opponent to join...
+                <p className="mt-2 flex items-center gap-2 text-sm text-amber-100/50">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" /> Waiting for opponent…
                 </p>
-                <button
-                  onClick={cancelOnlineSetup}
-                  className="mt-3 px-4 py-2 rounded text-sm text-red-600 hover:bg-red-50 border border-red-200"
-                >
-                  Cancel
-                </button>
+                <button type="button" onClick={cancelOnlineSetup} className="mt-3 text-sm text-rose-300">Cancel</button>
               </div>
             )}
 
             {connectionStatus === 'connected' && !playerCount && (
-              <div className="flex items-center gap-2 text-green-600">
+              <div className="flex items-center gap-2 text-emerald-400">
                 <Wifi size={18} />
-                <span className="font-semibold">Connected! Starting game...</span>
+                <span className="font-semibold">Connected — starting…</span>
               </div>
             )}
           </div>
 
-          {/* Resume Saved Game Section */}
-          <div className="mb-6 border-t pt-4">
-            <h3 className="text-lg font-semibold text-gray-700 mb-3 flex items-center gap-2">
-              <Save size={20} className="text-amber-500" /> Resume Saved Game
+          <div className="mb-2 border-t border-amber-800/50 pt-4">
+            <h3 className="mb-2 flex items-center gap-2 text-sm font-medium text-amber-200/70">
+              <Save size={16} className="text-amber-400" /> Resume
             </h3>
-            <div className="flex gap-3 flex-wrap">
-              <button
-                onClick={loadFromLocalStorage}
-                className="px-6 py-3 rounded-lg font-bold text-white bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 transition flex items-center gap-2"
-              >
-                <Upload size={18} />
-                <span>Load Last Save</span>
-              </button>
-              <label className="px-6 py-3 rounded-lg font-bold text-white bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 transition flex items-center gap-2 cursor-pointer">
-                <Upload size={18} />
-                <span>Load From File</span>
-                <input
-                  type="file"
-                  accept=".json"
-                  onChange={handleFileLoad}
-                  className="hidden"
-                />
+            <div className="flex flex-wrap gap-2">
+              <ModeBtn onClick={loadFromLocalStorage} className="bg-amber-700 hover:bg-amber-600">
+                <Upload size={16} /> Last save
+              </ModeBtn>
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-orange-800 px-4 py-3 font-semibold text-white hover:bg-orange-700">
+                <Upload size={16} /> File
+                <input type="file" accept=".json" onChange={handleFileLoad} className="hidden" />
               </label>
             </div>
           </div>
 
-          <div className="mt-6 text-sm text-gray-600 border-t pt-4">
-            <h3 className="font-bold mb-2">Rules:</h3>
-            <ul className="list-disc list-inside space-y-1">
-              <li>Roll 1, 4, or 8 to move first coin out</li>
-              <li>Each roll must be used on ONE coin/stack</li>
-              <li>Rolling 4 or 8 lets you roll again</li>
-              <li>3 consecutive bonuses = lose all moves!</li>
-              <li>Capture to enter inner circle (same stack size only)</li>
-              <li>First to get all 4 coins to heaven wins!</li>
-            </ul>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowHowTo(true)}
+            className="mt-4 w-full text-center text-sm text-amber-200/50 underline-offset-2 hover:text-amber-100 hover:underline"
+          >
+            How to play Attha
+          </button>
         </div>
+
+        {showHowTo && <HowToPlay onClose={() => setShowHowTo(false)} />}
       </div>
     );
   }
@@ -1894,36 +1881,41 @@ export default function BoardGame() {
   };
 
   return (
-    <div className="flex flex-col items-center min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 p-1 sm:p-4">
-      {/* Header - Very compact on mobile */}
-      <div className="flex items-center justify-between w-full px-1 lg:max-w-none lg:justify-center gap-1 sm:gap-2 mb-1 sm:mb-4">
-        <h1 className="text-lg sm:text-4xl font-bold text-white flex items-center gap-1 sm:gap-3">
+    <div className="board-grain flex min-h-screen flex-col items-center p-1 sm:p-4">
+      <div className="mb-1 flex w-full items-center justify-between gap-1 px-1 sm:mb-4 sm:gap-2 lg:max-w-none lg:justify-center">
+        <h1 className="attha-display flex items-center gap-1 text-xl font-bold text-amber-50 sm:gap-3 sm:text-4xl">
           Attha
           {onlineMode && (
-            <span className="flex items-center gap-1 text-[10px] sm:text-lg bg-teal-500 px-1.5 sm:px-3 py-0.5 sm:py-1 rounded-full">
-              <Wifi size={10} className="sm:w-4 sm:h-4" />
+            <span className="flex items-center gap-1 rounded-full bg-teal-600 px-1.5 py-0.5 text-[10px] sm:px-3 sm:py-1 sm:text-lg">
+              <Wifi size={10} className="sm:h-4 sm:w-4" />
               {myColor && <span className="capitalize">{myColor}</span>}
             </span>
           )}
-          {!onlineMode && <span className="text-sm sm:text-4xl">-{playerCount}P</span>}
+          {!onlineMode && <span className="font-sans text-sm font-medium text-amber-200/60 sm:text-2xl">· {playerCount}P</span>}
         </h1>
         <div className="flex gap-1">
+          <button type="button" onClick={toggleSound} className="rounded-lg bg-white/10 p-1.5 text-amber-100" title="Sound">
+            {soundOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
+          </button>
+          <button type="button" onClick={() => setShowHowTo(true)} className="rounded-lg bg-white/10 p-1.5 text-amber-100" title="Help">
+            <HelpCircle size={14} />
+          </button>
           {!onlineMode && (
             <>
               <button
                 onClick={undoMove}
                 disabled={undoHistory.length === 0}
-                className={`p-1.5 sm:px-3 sm:py-2 rounded-lg font-bold text-white transition text-xs ${
-                  undoHistory.length > 0 ? 'bg-amber-600' : 'bg-gray-400'
+                className={`rounded-lg p-1.5 text-xs font-bold text-white transition sm:px-3 sm:py-2 ${
+                  undoHistory.length > 0 ? 'bg-amber-600' : 'bg-gray-600'
                 }`}
                 title="Undo"
               >
                 <Undo2 size={14} />
               </button>
-              <button onClick={saveGame} className="p-1.5 sm:px-3 sm:py-2 rounded-lg font-bold text-white bg-green-600 text-xs" title="Save">
+              <button onClick={saveGame} className="rounded-lg bg-emerald-700 p-1.5 text-xs font-bold text-white sm:px-3 sm:py-2" title="Save">
                 <Save size={14} />
               </button>
-              <label className="p-1.5 sm:px-3 sm:py-2 rounded-lg font-bold text-white bg-blue-600 text-xs cursor-pointer" title="Load">
+              <label className="cursor-pointer rounded-lg bg-sky-700 p-1.5 text-xs font-bold text-white sm:px-3 sm:py-2" title="Load">
                 <Upload size={14} />
                 <input type="file" accept=".json" onChange={handleFileLoad} className="hidden" />
               </label>
@@ -1931,19 +1923,23 @@ export default function BoardGame() {
           )}
           <button
             onClick={onlineMode ? leaveOnlineGame : () => setPlayerCount(null)}
-            className="p-1.5 sm:px-4 sm:py-2 rounded-lg font-bold text-white bg-gray-600 text-xs"
+            className="rounded-lg bg-white/15 p-1.5 text-xs font-bold text-white sm:px-4 sm:py-2"
           >
             <span className="sm:hidden">X</span>
-            <span className="hidden sm:inline">{onlineMode ? 'Leave' : 'New'}</span>
+            <span className="hidden sm:inline">{onlineMode ? 'Leave' : 'Menu'}</span>
           </button>
         </div>
       </div>
 
-      {winner && (
-        <div className="bg-yellow-400 text-yellow-900 px-4 py-2 sm:px-8 sm:py-4 rounded-lg mb-2 sm:mb-4 text-lg sm:text-2xl font-bold animate-pulse">
-          {winner.toUpperCase()} WINS!
-        </div>
-      )}
+      <WinOverlay
+        winner={winner}
+        onMenu={() => {
+          if (onlineMode) leaveOnlineGame();
+          else setPlayerCount(null);
+        }}
+        onRematch={onlineMode ? null : () => startGame(playerCount, lastCpuConfig.current)}
+      />
+      {showHowTo && <HowToPlay onClose={() => setShowHowTo(false)} />}
 
       {/* Main Game Area - Mobile: board first, controls at bottom */}
       <div className="flex flex-col lg:flex-row gap-2 lg:gap-6 items-center lg:items-start w-full max-w-[100vw] overflow-hidden pb-36 lg:pb-0">
@@ -2052,7 +2048,7 @@ export default function BoardGame() {
                           if (heavenCoins.length === 0) return null;
                           return (
                             <div className="absolute bottom-1 flex flex-wrap gap-0.5 justify-center items-center max-w-[70px]">
-                              {heavenCoins.map((coin, i) => (
+                              {heavenCoins.map((coin) => (
                                 <div
                                   key={`heaven-${coin.color}-${coin.coinIndex}`}
                                   className={`${colorClasses[coin.color]} rounded-full w-4 h-4 flex items-center justify-center text-white font-bold text-[8px] border border-white shadow-lg`}
@@ -2143,8 +2139,6 @@ export default function BoardGame() {
                             // Render home or board coin
                             const coin = item.coin;
                             const isSelected = coin.color === colors[currentPlayer] && isCoinSelected(coin.coinIndex);
-                            const isHome = item.type === 'home';
-
                             return (
                               <button
                                 key={`${item.type}-${coin.color}-${coin.coinIndex}`}
@@ -2156,7 +2150,7 @@ export default function BoardGame() {
                                   unusedRolls.length > 0 && coin.color === colors[currentPlayer] && !winner
                                     ? 'hover:scale-110 cursor-pointer'
                                     : ''
-                                }`}
+                                } ${lastMovedKey && lastMovedKey.startsWith(`${coin.color}-`) && lastMovedKey.includes(String(coin.coinIndex)) ? 'piece-land' : ''}`}
                               >
                                 <span className="drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)]">{coin.coinIndex + 1}</span>
                               </button>
@@ -2174,7 +2168,7 @@ export default function BoardGame() {
         </div>
 
         {/* Mobile Bottom Controls - thumb friendly */}
-        <div className="lg:hidden w-full order-2 fixed bottom-0 left-0 right-0 bg-gradient-to-t from-slate-900 via-slate-800 to-slate-800/95 p-2 pb-3 safe-area-pb z-50">
+        <div className="safe-area-pb fixed bottom-0 left-0 right-0 z-50 order-2 w-full bg-gradient-to-t from-[#1c1410] via-[#2a1c14] to-[#2a1c14]/95 p-2 pb-3 lg:hidden">
           {/* Message */}
           {message && <div className="text-[10px] text-white/70 text-center mb-1 truncate">{message}</div>}
 
@@ -2217,26 +2211,39 @@ export default function BoardGame() {
               )}
             </div>
 
-            {/* Dice result */}
-            <div className={`w-10 h-10 rounded-lg flex items-center justify-center text-xl font-bold ${
-              diceResult
-                ? (diceResult === 4 || diceResult === 8 ? 'bg-green-500 text-white' : 'bg-amber-500 text-white')
-                : 'bg-white/10 text-gray-400'
-            }`}>
-              {diceResult || '?'}
+            {/* Cowrie dice */}
+            <div className="flex flex-col items-center gap-0.5">
+              {isRolling ? (
+                <div className="flex gap-0.5">
+                  {shellFlips.map((h, i) => (
+                    <span
+                      key={i}
+                      className={`cowrie-flip inline-block h-2.5 w-4 rounded-full ${h ? 'bg-amber-100' : 'bg-amber-800'}`}
+                      style={{ animationDelay: `${i * 40}ms` }}
+                    />
+                  ))}
+                </div>
+              ) : null}
+              <div className={`flex h-10 w-10 items-center justify-center rounded-lg text-xl font-bold ${
+                diceResult
+                  ? (diceResult === 4 || diceResult === 8 ? 'bg-emerald-500 text-white' : 'bg-amber-500 text-white')
+                  : 'bg-white/10 text-gray-400'
+              }`}>
+                {isRolling ? '…' : (diceResult || '?')}
+              </div>
             </div>
 
             {/* Roll button */}
             <button
               onClick={rollDice}
-              disabled={!canRoll || winner || computerPlayers[colors[currentPlayer]] || (onlineMode && colors[currentPlayer] !== myColor)}
-              className={`px-5 py-2.5 rounded-lg font-bold text-white ${
-                !canRoll || winner || computerPlayers[colors[currentPlayer]] || (onlineMode && colors[currentPlayer] !== myColor)
+              disabled={isRolling || !canRoll || winner || computerPlayers[colors[currentPlayer]] || (onlineMode && colors[currentPlayer] !== myColor)}
+              className={`rounded-lg px-5 py-2.5 font-bold text-white ${
+                isRolling || !canRoll || winner || computerPlayers[colors[currentPlayer]] || (onlineMode && colors[currentPlayer] !== myColor)
                   ? 'bg-gray-600'
-                  : 'bg-green-500 active:scale-95 active:bg-green-600'
+                  : 'bg-emerald-500 active:scale-95 active:bg-emerald-600'
               }`}
             >
-              {canRoll ? 'ROLL' : 'USE'}
+              {isRolling ? '…' : canRoll ? 'ROLL' : 'USE'}
             </button>
           </div>
 
@@ -2366,29 +2373,42 @@ export default function BoardGame() {
             </div>
 
             {/* Dice display + Roll button row */}
-            <div className="flex items-center gap-2 mb-2">
-              {/* Dice result */}
-              <div className={`w-12 h-12 rounded-lg flex items-center justify-center text-2xl font-bold shadow-md flex-shrink-0 ${
-                diceResult
-                  ? (diceResult === 4 || diceResult === 8
-                      ? 'bg-gradient-to-br from-green-400 to-emerald-500 text-white'
-                      : 'bg-gradient-to-br from-amber-400 to-orange-500 text-white')
-                  : 'bg-gradient-to-br from-gray-200 to-gray-300 text-gray-400'
-              }`}>
-                {diceResult || '?'}
+            <div className="mb-2 flex items-center gap-2">
+              {/* Cowrie dice */}
+              <div className="flex flex-col items-center gap-1">
+                {(isRolling || diceResult != null) && (
+                  <div className="flex gap-0.5">
+                    {(isRolling ? shellFlips : shellFlips).map((h, i) => (
+                      <span
+                        key={i}
+                        className={`inline-block h-2 w-3.5 rounded-full border border-amber-900/40 ${isRolling ? 'cowrie-flip' : ''} ${h ? 'bg-amber-50' : 'bg-amber-900'}`}
+                        style={{ animationDelay: `${i * 40}ms` }}
+                      />
+                    ))}
+                  </div>
+                )}
+                <div className={`flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-lg text-2xl font-bold shadow-md ${
+                  diceResult
+                    ? (diceResult === 4 || diceResult === 8
+                        ? 'bg-gradient-to-br from-emerald-400 to-emerald-600 text-white'
+                        : 'bg-gradient-to-br from-amber-400 to-orange-500 text-white')
+                    : 'bg-gradient-to-br from-stone-200 to-stone-300 text-stone-400'
+                }`}>
+                  {isRolling ? '…' : (diceResult || '?')}
+                </div>
               </div>
 
               {/* Roll button */}
               <button
                 onClick={rollDice}
-                disabled={!canRoll || winner || computerPlayers[colors[currentPlayer]] || (onlineMode && colors[currentPlayer] !== myColor)}
-                className={`flex-1 px-3 py-2 rounded-lg font-bold text-white text-sm transition-all ${
-                  !canRoll || winner || computerPlayers[colors[currentPlayer]] || (onlineMode && colors[currentPlayer] !== myColor)
-                    ? 'bg-gray-400 cursor-not-allowed'
-                    : 'bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 active:scale-95'
+                disabled={isRolling || !canRoll || winner || computerPlayers[colors[currentPlayer]] || (onlineMode && colors[currentPlayer] !== myColor)}
+                className={`flex-1 rounded-lg px-3 py-2 text-sm font-bold text-white transition-all ${
+                  isRolling || !canRoll || winner || computerPlayers[colors[currentPlayer]] || (onlineMode && colors[currentPlayer] !== myColor)
+                    ? 'cursor-not-allowed bg-gray-400'
+                    : 'bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 active:scale-95'
                 }`}
               >
-                {canRoll ? 'ROLL' : 'USE ROLLS'}
+                {isRolling ? 'Rolling…' : canRoll ? 'ROLL' : 'USE ROLLS'}
               </button>
 
               {/* Stack mode toggle */}
