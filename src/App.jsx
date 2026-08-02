@@ -3,6 +3,7 @@ import { Trophy, Users, Star, Skull, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, 
 import Peer from 'peerjs';
 import HowToPlay from './components/HowToPlay';
 import WinOverlay from './components/WinOverlay';
+import CowrieTray from './components/CowrieTray';
 import * as sfx from './lib/sfx';
 import {
   paths,
@@ -11,6 +12,7 @@ import {
   startingSquares,
   allColors,
   colorClasses,
+  boardTheme,
   initialGameState,
   emptyHasKilled,
   emptyHasStarted,
@@ -25,9 +27,9 @@ import {
   canMoveInnerCircleCoin as canMoveInnerCircleCoinRule,
   getValidDestination as getValidDestinationRule,
 } from './game/rules';
-import { findBestMove } from './game/ai';
+import { findBestMove, findBestStackAction } from './game/ai';
 import { getIceServers } from './net/ice';
-import { buildStepPath, STEP_MS } from './game/path';
+import { buildStepPath, STEP_MS, posToCell } from './game/path';
 
 function ModeBtn({ onClick, children, className }) {
   return (
@@ -101,9 +103,12 @@ export default function BoardGame() {
   const [lastMovedKey, setLastMovedKey] = useState(null);
   const [isAnimating, setIsAnimating] = useState(false);
   const [reconnectAvailable, setReconnectAvailable] = useState(false);
+  const [moveTrail, setMoveTrail] = useState([]); // [{row,col,color,key}]
+  const [turnFlash, setTurnFlash] = useState(null); // color name
   const lastCpuConfig = useRef({});
   const animToken = useRef(0);
   const liveRef = useRef({});
+  const prevPlayerRef = useRef(null);
 
   const toggleSound = () => {
     const next = !soundOn;
@@ -727,7 +732,7 @@ export default function BoardGame() {
       }
     };
 
-    setTimeout(finishRoll, 550);
+    setTimeout(finishRoll, 720);
   };
 
   const isStartingSquare = (row, col) => isStartingSquareRule(row, col, startingSquares);
@@ -800,9 +805,10 @@ export default function BoardGame() {
   // State for drag-to-merge rolls
   const [draggedRollIndex, setDraggedRollIndex] = useState(null);
 
-  // Form a stack from selected coins
-  const formStack = () => {
-    if (selectedCoins.length < 2) return;
+  // Form a stack from selected coins (or explicit indices for AI)
+  const formStack = (explicitIndices = null) => {
+    const indices = Array.isArray(explicitIndices) ? explicitIndices : selectedCoins;
+    if (!indices || indices.length < 2) return;
 
     const color = colors[currentPlayer];
     const newState = {
@@ -812,14 +818,14 @@ export default function BoardGame() {
       red: gameState.red.map(c => ({ ...c }))
     };
 
-    // Mark all selected coins as stacked
-    selectedCoins.forEach(idx => {
+    indices.forEach(idx => {
       newState[color][idx].stacked = true;
     });
 
     setGameState(newState);
     setSelectedCoins([]);
-    setMessage(`Formed a stack of ${selectedCoins.length} coins!`);
+    setMessage(`Formed a stack of ${indices.length}! Ready to hunt.`);
+    sfx.playTap();
   };
 
   // Select a roll to use
@@ -1140,11 +1146,21 @@ export default function BoardGame() {
 
     setIsAnimating(true);
     const token = ++animToken.current;
+    const trailCells = steps
+      .map((p, idx) => {
+        const cell = posToCell(color, p, paths);
+        if (!cell) return null;
+        return { row: cell[0], col: cell[1], color, key: `${token}-${idx}-${cell[0]}-${cell[1]}` };
+      })
+      .filter(Boolean);
+    setMoveTrail(trailCells);
+
     let i = 0;
     const tick = () => {
       if (animToken.current !== token) return;
       if (i >= steps.length) {
         applyFinal();
+        setTimeout(() => setMoveTrail([]), 500);
         return;
       }
       const stepPos = steps[i];
@@ -1280,8 +1296,24 @@ export default function BoardGame() {
       return;
     }
 
-    // If has rolls to use, find best move
+    // If has rolls to use, stack for kills first, then move
     if (unusedRolls.length > 0) {
+      const stackAct = findBestStackAction(
+        color,
+        unusedRolls,
+        gameState,
+        hasKilled[color],
+        hasStarted,
+        { paths, isSafeSquare, allColors }
+      );
+      if (stackAct?.coinIndices?.length >= 2) {
+        setTimeout(() => {
+          formStack(stackAct.coinIndices);
+          setIsComputerThinking(false);
+        }, 280);
+        return;
+      }
+
       const bestMove = findBestMove(
         color,
         unusedRolls,
@@ -1296,22 +1328,23 @@ export default function BoardGame() {
         setTimeout(() => {
           setSelectedRollIndex(bestMove.rollIndex);
           setTimeout(() => {
-            // Get the coin and check if it's stacked
-            const coin = gameState[color][bestMove.coinIndex];
-            const coinsAtSamePos = gameState[color]
-              .map((c, idx) => ({ ...c, coinIndex: idx }))
-              .filter(c => c.pos === coin.pos && c.pos !== HEAVEN_POS);
-            const isStacked = coinsAtSamePos.length > 1 && coinsAtSamePos.some(c => c.stacked);
-
-            if (isStacked) {
-              const stackedIndices = coinsAtSamePos.filter(c => c.stacked).map(c => c.coinIndex);
-              moveCoins(stackedIndices);
+            if (bestMove.stackIndices?.length > 1) {
+              moveCoins(bestMove.stackIndices);
             } else {
-              moveCoins([bestMove.coinIndex]);
+              const coin = gameState[color][bestMove.coinIndex];
+              const coinsAtSamePos = gameState[color]
+                .map((c, idx) => ({ ...c, coinIndex: idx }))
+                .filter(c => c.pos === coin.pos && c.pos !== HEAVEN_POS);
+              const isStacked = coinsAtSamePos.length > 1 && coinsAtSamePos.some(c => c.stacked);
+              if (isStacked) {
+                moveCoins(coinsAtSamePos.filter(c => c.stacked).map(c => c.coinIndex));
+              } else {
+                moveCoins([bestMove.coinIndex]);
+              }
             }
             setIsComputerThinking(false);
-          }, 200);
-        }, 200);
+          }, 220);
+        }, 220);
       } else {
         // No valid move, but might be able to roll again
         if (canRoll) {
@@ -1331,6 +1364,22 @@ export default function BoardGame() {
       setTimeout(() => nextTurn(), 300);
     }
   };
+
+  // Sweet turn-change banner
+  useEffect(() => {
+    if (!playerCount || winner) return;
+    const color = colors[currentPlayer];
+    if (prevPlayerRef.current === null) {
+      prevPlayerRef.current = currentPlayer;
+      return;
+    }
+    if (prevPlayerRef.current !== currentPlayer) {
+      prevPlayerRef.current = currentPlayer;
+      setTurnFlash(color);
+      const t = setTimeout(() => setTurnFlash(null), 1100);
+      return () => clearTimeout(t);
+    }
+  }, [currentPlayer, colors, playerCount, winner]);
 
   // Effect to trigger computer turn
   useEffect(() => {
@@ -1653,6 +1702,15 @@ export default function BoardGame() {
         </div>
       </div>
 
+      {turnFlash && (
+        <div className="pointer-events-none fixed inset-x-0 top-16 z-[60] flex justify-center px-4">
+          <div className={`turn-flash rounded-2xl px-6 py-3 text-center shadow-xl bg-gradient-to-r ${boardTheme.home[turnFlash]} text-white`}>
+            <p className="text-xs uppercase tracking-[0.2em] text-white/80">Turn</p>
+            <p className="attha-display text-2xl capitalize font-bold">{turnFlash}</p>
+          </div>
+        </div>
+      )}
+
       <WinOverlay
         winner={winner}
         onMenu={() => {
@@ -1688,13 +1746,10 @@ export default function BoardGame() {
 
         {/* Board - Full width on mobile */}
         <div className="relative flex-shrink-0 lg:order-1 order-1 w-full lg:w-auto flex justify-center">
-          {/* Minimal border on mobile, decorative on desktop */}
-          <div className="hidden sm:block absolute -inset-4 bg-gradient-to-br from-amber-600 via-amber-800 to-amber-950 rounded-2xl shadow-[0_4px_8px_rgba(0,0,0,0.3)]"></div>
-          <div className="hidden sm:block absolute -inset-3 bg-gradient-to-br from-amber-500 via-amber-700 to-amber-900 rounded-xl"></div>
-          <div className="hidden sm:block absolute -inset-2 bg-gradient-to-br from-amber-600 via-amber-700 to-amber-800 rounded-lg"></div>
+          <div className={`hidden sm:block absolute -inset-4 bg-gradient-to-br ${boardTheme.frame} rounded-2xl shadow-[0_8px_24px_rgba(0,0,0,0.35)]`}></div>
+          <div className={`hidden sm:block absolute -inset-2 bg-gradient-to-br ${boardTheme.frame} rounded-xl opacity-90`}></div>
 
-          {/* Board container - calc width based on viewport */}
-          <div className="relative grid grid-cols-5 gap-[2px] lg:gap-0.5 bg-gradient-to-br from-amber-700 to-amber-900 p-[2px] sm:p-2 md:p-3 rounded-md sm:rounded-lg shadow-[inset_0_2px_8px_rgba(0,0,0,0.4)] w-[calc(100vw-16px)] max-w-[400px] sm:w-auto">
+          <div className={`relative grid grid-cols-5 gap-[3px] lg:gap-1 bg-gradient-to-br ${boardTheme.frame} p-[3px] sm:p-2.5 md:p-3 rounded-xl sm:rounded-2xl shadow-[inset_0_2px_10px_rgba(0,0,0,0.25)] w-[calc(100vw-16px)] max-w-[400px] sm:w-auto`}>
             {Array(5).fill(0).map((_, row) =>
               Array(5).fill(0).map((_, col) => {
                 const coinsHere = getCoinsAtPosition(row, col);
@@ -1734,56 +1789,41 @@ export default function BoardGame() {
                 };
                 const homeColor = getHomeColor(row, col);
 
-                // Rich 3D gradient classes for each home - no transparency
-                const homeColorClasses = {
-                  yellow: 'bg-gradient-to-br from-yellow-300 via-yellow-400 to-amber-500 shadow-[inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)]',
-                  green: 'bg-gradient-to-br from-green-400 via-green-500 to-emerald-600 shadow-[inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)]',
-                  blue: 'bg-gradient-to-br from-blue-400 via-blue-500 to-indigo-600 shadow-[inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)]',
-                  red: 'bg-gradient-to-br from-red-400 via-red-500 to-rose-600 shadow-[inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-2px_4px_rgba(0,0,0,0.2)]'
-                };
-
-                // Starting square colors matching their team
-                const getStartingSquareColor = (r, c) => {
-                  if (r === 4 && c === 3) return 'bg-gradient-to-br from-yellow-100 to-yellow-200 border-yellow-400';
-                  if (r === 2 && c === 4) return null; // This is green home
-                  if (r === 3 && c === 4) return 'bg-gradient-to-br from-green-100 to-green-200 border-green-400';
-                  if (r === 0 && c === 2) return null; // This is blue home
-                  if (r === 0 && c === 1) return 'bg-gradient-to-br from-blue-100 to-blue-200 border-blue-400';
-                  if (r === 2 && c === 0) return null; // This is red home
-                  if (r === 1 && c === 0) return 'bg-gradient-to-br from-red-100 to-red-200 border-red-400';
+                const startTint = (() => {
+                  if (row === 4 && col === 3) return boardTheme.start.yellow;
+                  if (row === 3 && col === 4) return boardTheme.start.green;
+                  if (row === 0 && col === 1) return boardTheme.start.blue;
+                  if (row === 1 && col === 0) return boardTheme.start.red;
                   return null;
-                };
-                const startingColor = getStartingSquareColor(row, col);
+                })();
+
+                const trailHere = moveTrail.find((t) => t.row === row && t.col === col);
 
                 return (
                   <div
                     key={`${row}-${col}`}
-                    className={`aspect-square w-[calc((100vw-24px)/5)] max-w-[76px] sm:w-16 md:w-20 rounded sm:rounded-lg flex items-center justify-center relative transition-all duration-200 ${
+                    className={`aspect-square w-[calc((100vw-24px)/5)] max-w-[76px] sm:w-16 md:w-20 rounded-lg flex items-center justify-center relative transition-all duration-200 ${
                       heaven
-                        ? 'bg-gradient-to-br from-yellow-300 via-amber-400 to-orange-500 shadow-[0_4px_8px_rgba(0,0,0,0.3),inset_0_2px_4px_rgba(255,255,255,0.5),inset_0_-2px_4px_rgba(0,0,0,0.2)] border-2 border-yellow-200'
+                        ? `bg-gradient-to-br ${boardTheme.heaven} shadow-md border-2`
                         : home && homeColor
-                          ? `${homeColorClasses[homeColor]} border-2 border-white`
-                          : startSquare && startingColor
-                            ? `${startingColor} border-2 shadow-[0_2px_4px_rgba(0,0,0,0.2),inset_0_1px_2px_rgba(255,255,255,0.3)]`
+                          ? `bg-gradient-to-br ${boardTheme.home[homeColor]} border-2 border-white/80 shadow-inner`
+                          : startSquare && startTint
+                            ? `${startTint} border-2 shadow-sm`
                             : startSquare
-                              ? 'bg-gradient-to-br from-emerald-200 to-green-300 border-2 border-green-400 shadow-[0_2px_4px_rgba(0,0,0,0.2),inset_0_1px_2px_rgba(255,255,255,0.3)]'
+                              ? `${boardTheme.start.green} border-2`
                               : innerCircle
-                                ? 'bg-gradient-to-br from-orange-200 via-amber-200 to-orange-300 border border-amber-400 shadow-[0_2px_4px_rgba(0,0,0,0.15),inset_0_1px_2px_rgba(255,255,255,0.4)]'
-                                : 'bg-gradient-to-br from-amber-100 via-orange-100 to-amber-200 border border-amber-300 shadow-[0_2px_4px_rgba(0,0,0,0.1),inset_0_1px_2px_rgba(255,255,255,0.3)]'
-                    } ${isDestinationHighlight ? 'ring-4 ring-green-500 ring-opacity-75 animate-pulse scale-105 z-20' : ''}`}
+                                ? `${boardTheme.inner} border shadow-sm`
+                                : `${boardTheme.cell} border shadow-sm`
+                    } ${isDestinationHighlight ? 'ring-4 ring-teal-400/80 scale-105 z-20' : ''}`}
                   >
-                    {/* Decorative corner accents for regular squares */}
-                    {!heaven && !home && (
-                      <>
-                        <div className="absolute top-0.5 left-0.5 w-2 h-2 border-t border-l border-amber-500 rounded-tl"></div>
-                        <div className="absolute bottom-0.5 right-0.5 w-2 h-2 border-b border-r border-amber-600 rounded-br"></div>
-                      </>
+                    {trailHere && (
+                      <span key={trailHere.key} className={`path-trail path-trail-${trailHere.color}`} />
                     )}
 
                     {/* Heaven with 3D glowing effect and coins that reached it */}
                     {heaven && (
                       <>
-                        <Trophy className="text-amber-900 drop-shadow-[0_2px_4px_rgba(255,255,255,0.8)] absolute animate-pulse" size={28} style={{ top: '4px' }} />
+                        <Trophy className="text-teal-800/80 absolute animate-pulse" size={28} style={{ top: '4px' }} />
                         {/* Show coins that have reached heaven */}
                         {(() => {
                           const heavenCoins = getHeavenCoins();
@@ -1892,7 +1932,7 @@ export default function BoardGame() {
                                   unusedRolls.length > 0 && coin.color === colors[currentPlayer] && !winner
                                     ? 'hover:scale-110 cursor-pointer'
                                     : ''
-                                } ${lastMovedKey && lastMovedKey.startsWith(`${coin.color}-`) && lastMovedKey.includes(String(coin.coinIndex)) ? 'piece-land' : ''}`}
+                                } ${isAnimating && coin.color === colors[currentPlayer] ? 'coin-hop' : ''} ${lastMovedKey && lastMovedKey.startsWith(`${coin.color}-`) && lastMovedKey.includes(String(coin.coinIndex)) ? 'piece-land' : ''}`}
                               >
                                 <span className="drop-shadow-[0_1px_1px_rgba(0,0,0,0.8)]">{coin.coinIndex + 1}</span>
                               </button>
@@ -1910,41 +1950,28 @@ export default function BoardGame() {
         </div>
 
         {/* Mobile Bottom Controls - thumb friendly */}
-        <div className="safe-area-pb fixed bottom-0 left-0 right-0 z-50 order-2 w-full bg-gradient-to-t from-[#1c1410] via-[#2a1c14] to-[#2a1c14]/95 p-2 pb-3 lg:hidden">
-          {/* Message */}
-          {message && <div className="text-[10px] text-white/70 text-center mb-1 truncate">{message}</div>}
+        <div className="safe-area-pb fixed bottom-0 left-0 right-0 z-50 order-2 w-full border-t border-teal-900/40 bg-gradient-to-t from-[#152022] via-[#1a2428] to-[#1a2428]/95 p-2 pb-3 lg:hidden">
+          {message && <div className="mb-1 truncate text-center text-[10px] text-teal-100/70">{message}</div>}
 
-          {/* Main control row */}
-          <div className="flex items-center gap-2">
-            {/* Turn indicator with scores */}
-            <div className="flex flex-col items-center px-2">
-              <div className="flex items-center gap-1" style={{ color: colors[currentPlayer] }}>
-                <span className="text-xs font-bold capitalize">{colors[currentPlayer]}</span>
-                <Skull size={10} className={hasKilled[colors[currentPlayer]] ? 'text-red-500' : 'text-gray-400'} />
-              </div>
-              <div className="flex gap-1 mt-0.5">
-                {colors.map(color => (
-                  <div key={color} className={`w-2 h-2 rounded-full ${color === 'yellow' ? 'bg-yellow-500' : color === 'green' ? 'bg-green-500' : color === 'blue' ? 'bg-blue-500' : 'bg-red-500'} ${colors[currentPlayer] === color ? 'ring-1 ring-white' : 'opacity-50'}`}>
-                  </div>
-                ))}
-              </div>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="flex flex-col items-center px-1">
+              <span className="text-xs font-bold capitalize text-teal-50">{colors[currentPlayer]}</span>
+              <Skull size={10} className={hasKilled[colors[currentPlayer]] ? 'text-rose-400' : 'text-stone-500'} />
             </div>
-
-            {/* Rolls display */}
-            <div className="flex gap-1 flex-1 justify-center">
+            <div className="flex flex-1 justify-center gap-1">
               {unusedRolls.length === 0 ? (
-                <span className="text-gray-500 text-xs">No rolls</span>
+                <span className="text-xs text-stone-500">Pool empty</span>
               ) : (
                 unusedRolls.map((roll, i) => (
                   <button
                     key={i}
                     onClick={() => handleRollClick(i)}
-                    className={`w-8 h-8 rounded-lg text-sm font-bold transition-all ${
+                    className={`h-8 w-8 rounded-lg text-sm font-bold transition-all ${
                       selectedRollIndex === i
-                        ? 'bg-blue-500 text-white scale-110 ring-2 ring-blue-300'
+                        ? 'scale-110 bg-sky-500 text-white ring-2 ring-sky-300'
                         : roll === 4 || roll === 8
-                          ? 'bg-green-500/20 text-green-400 border border-green-500'
-                          : 'bg-white/10 text-white border border-white/20'
+                          ? 'border border-emerald-400/60 bg-emerald-500/20 text-emerald-300'
+                          : 'border border-white/15 bg-white/10 text-white'
                     }`}
                   >
                     {roll}
@@ -1952,41 +1979,17 @@ export default function BoardGame() {
                 ))
               )}
             </div>
+          </div>
 
-            {/* Cowrie dice */}
-            <div className="flex flex-col items-center gap-0.5">
-              {isRolling ? (
-                <div className="flex gap-0.5">
-                  {shellFlips.map((h, i) => (
-                    <span
-                      key={i}
-                      className={`cowrie-flip inline-block h-2.5 w-4 rounded-full ${h ? 'bg-amber-100' : 'bg-amber-800'}`}
-                      style={{ animationDelay: `${i * 40}ms` }}
-                    />
-                  ))}
-                </div>
-              ) : null}
-              <div className={`flex h-10 w-10 items-center justify-center rounded-lg text-xl font-bold ${
-                diceResult
-                  ? (diceResult === 4 || diceResult === 8 ? 'bg-emerald-500 text-white' : 'bg-amber-500 text-white')
-                  : 'bg-white/10 text-gray-400'
-              }`}>
-                {isRolling ? '…' : (diceResult || '?')}
-              </div>
-            </div>
-
-            {/* Roll button */}
-            <button
-              onClick={rollDice}
-              disabled={isRolling || !canRoll || winner || computerPlayers[colors[currentPlayer]] || (onlineMode && colors[currentPlayer] !== myColor)}
-              className={`rounded-lg px-5 py-2.5 font-bold text-white ${
-                isRolling || !canRoll || winner || computerPlayers[colors[currentPlayer]] || (onlineMode && colors[currentPlayer] !== myColor)
-                  ? 'bg-gray-600'
-                  : 'bg-emerald-500 active:scale-95 active:bg-emerald-600'
-              }`}
-            >
-              {isRolling ? '…' : canRoll ? 'ROLL' : 'USE'}
-            </button>
+          <div className="flex justify-center">
+            <CowrieTray
+              flips={shellFlips}
+              rolling={isRolling}
+              result={diceResult}
+              onToss={rollDice}
+              compact
+              disabled={isRolling || isAnimating || !canRoll || !!winner || !!computerPlayers[colors[currentPlayer]] || (onlineMode && colors[currentPlayer] !== myColor)}
+            />
           </div>
 
           {/* Coin selector panel - shows when roll is selected */}
@@ -2114,60 +2117,35 @@ export default function BoardGame() {
               </div>
             </div>
 
-            {/* Dice display + Roll button row */}
-            <div className="mb-2 flex items-center gap-2">
-              {/* Cowrie dice */}
-              <div className="flex flex-col items-center gap-1">
-                {(isRolling || diceResult != null) && (
-                  <div className="flex gap-0.5">
-                    {(isRolling ? shellFlips : shellFlips).map((h, i) => (
-                      <span
-                        key={i}
-                        className={`inline-block h-2 w-3.5 rounded-full border border-amber-900/40 ${isRolling ? 'cowrie-flip' : ''} ${h ? 'bg-amber-50' : 'bg-amber-900'}`}
-                        style={{ animationDelay: `${i * 40}ms` }}
-                      />
-                    ))}
-                  </div>
+            <div className="mb-2 flex flex-col gap-2">
+              <CowrieTray
+                flips={shellFlips}
+                rolling={isRolling}
+                result={diceResult}
+                onToss={rollDice}
+                disabled={isRolling || isAnimating || !canRoll || !!winner || !!computerPlayers[colors[currentPlayer]] || (onlineMode && colors[currentPlayer] !== myColor)}
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    setStackMode(!stackMode);
+                    if (stackMode) setSelectedCoins([]);
+                  }}
+                  className={`rounded-lg p-2 font-bold transition-all ${
+                    stackMode
+                      ? 'bg-teal-600 text-white ring-2 ring-teal-300'
+                      : 'bg-stone-200 text-stone-600 hover:bg-stone-300'
+                  }`}
+                  title={stackMode ? 'Stack Mode ON' : 'Stack Mode OFF'}
+                >
+                  <Layers size={18} />
+                </button>
+                {selectedCoins.length >= 2 && (
+                  <button onClick={() => formStack()} className="flex-1 rounded-lg bg-teal-600 px-2 py-2 text-xs font-bold text-white">
+                    Stack {selectedCoins.length}
+                  </button>
                 )}
-                <div className={`flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-lg text-2xl font-bold shadow-md ${
-                  diceResult
-                    ? (diceResult === 4 || diceResult === 8
-                        ? 'bg-gradient-to-br from-emerald-400 to-emerald-600 text-white'
-                        : 'bg-gradient-to-br from-amber-400 to-orange-500 text-white')
-                    : 'bg-gradient-to-br from-stone-200 to-stone-300 text-stone-400'
-                }`}>
-                  {isRolling ? '…' : (diceResult || '?')}
-                </div>
               </div>
-
-              {/* Roll button */}
-              <button
-                onClick={rollDice}
-                disabled={isRolling || !canRoll || winner || computerPlayers[colors[currentPlayer]] || (onlineMode && colors[currentPlayer] !== myColor)}
-                className={`flex-1 rounded-lg px-3 py-2 text-sm font-bold text-white transition-all ${
-                  isRolling || !canRoll || winner || computerPlayers[colors[currentPlayer]] || (onlineMode && colors[currentPlayer] !== myColor)
-                    ? 'cursor-not-allowed bg-gray-400'
-                    : 'bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 active:scale-95'
-                }`}
-              >
-                {isRolling ? 'Rolling…' : canRoll ? 'ROLL' : 'USE ROLLS'}
-              </button>
-
-              {/* Stack mode toggle */}
-              <button
-                onClick={() => {
-                  setStackMode(!stackMode);
-                  if (stackMode) setSelectedCoins([]);
-                }}
-                className={`p-2 rounded-lg font-bold transition-all flex-shrink-0 ${
-                  stackMode
-                    ? 'bg-purple-600 text-white ring-2 ring-purple-400'
-                    : 'bg-gray-200 text-gray-600 hover:bg-gray-300'
-                }`}
-                title={stackMode ? 'Stack Mode ON' : 'Stack Mode OFF'}
-              >
-                <Layers size={18} />
-              </button>
             </div>
 
             {/* Available rolls */}

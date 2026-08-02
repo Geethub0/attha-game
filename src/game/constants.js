@@ -57,16 +57,35 @@ export const startingSquares = {
 
 export const allColors = ['yellow', 'green', 'blue', 'red'];
 
-// 3D coin color classes with lighting effects
+// Soft luminous coins (pair with cool linen board)
 export const colorClasses = {
   yellow:
-    'bg-gradient-to-br from-yellow-200 via-yellow-400 to-amber-600 shadow-[0_3px_6px_rgba(0,0,0,0.4),inset_0_2px_4px_rgba(255,255,255,0.6),inset_0_-2px_4px_rgba(0,0,0,0.3)]',
+    'bg-gradient-to-br from-amber-200 via-amber-400 to-yellow-600 shadow-[0_2px_5px_rgba(0,0,0,0.25),inset_0_2px_3px_rgba(255,255,255,0.55)]',
   green:
-    'bg-gradient-to-br from-green-300 via-green-500 to-emerald-700 shadow-[0_3px_6px_rgba(0,0,0,0.4),inset_0_2px_4px_rgba(255,255,255,0.6),inset_0_-2px_4px_rgba(0,0,0,0.3)]',
+    'bg-gradient-to-br from-emerald-200 via-emerald-400 to-teal-700 shadow-[0_2px_5px_rgba(0,0,0,0.25),inset_0_2px_3px_rgba(255,255,255,0.55)]',
   blue:
-    'bg-gradient-to-br from-blue-300 via-blue-500 to-indigo-700 shadow-[0_3px_6px_rgba(0,0,0,0.4),inset_0_2px_4px_rgba(255,255,255,0.6),inset_0_-2px_4px_rgba(0,0,0,0.3)]',
+    'bg-gradient-to-br from-sky-200 via-sky-400 to-cyan-700 shadow-[0_2px_5px_rgba(0,0,0,0.25),inset_0_2px_3px_rgba(255,255,255,0.55)]',
   red:
-    'bg-gradient-to-br from-red-300 via-red-500 to-rose-700 shadow-[0_3px_6px_rgba(0,0,0,0.4),inset_0_2px_4px_rgba(255,255,255,0.6),inset_0_-2px_4px_rgba(0,0,0,0.3)]',
+    'bg-gradient-to-br from-rose-200 via-rose-400 to-red-600 shadow-[0_2px_5px_rgba(0,0,0,0.25),inset_0_2px_3px_rgba(255,255,255,0.55)]',
+};
+
+export const boardTheme = {
+  frame: 'from-[#4a6b6c] via-[#3d5a5b] to-[#2f4546]',
+  cell: 'bg-[#f4f7f5] border-[#c5d4d0]',
+  inner: 'bg-[#e2efea] border-[#a8c4bc]',
+  heaven: 'from-teal-200 via-cyan-200 to-sky-300 border-teal-100',
+  start: {
+    yellow: 'bg-amber-50 border-amber-300',
+    green: 'bg-emerald-50 border-emerald-300',
+    blue: 'bg-sky-50 border-sky-300',
+    red: 'bg-rose-50 border-rose-300',
+  },
+  home: {
+    yellow: 'from-amber-200 via-amber-300 to-amber-400',
+    green: 'from-emerald-300 via-emerald-400 to-teal-500',
+    blue: 'from-sky-300 via-sky-400 to-cyan-500',
+    red: 'from-rose-300 via-rose-400 to-red-400',
+  },
 };
 
 /** Returns 4 coins at home (pos -1). */

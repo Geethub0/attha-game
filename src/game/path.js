@@ -42,4 +42,11 @@ export function buildStepPath(currentPos, newPos, blocksToMove) {
   return [newPos];
 }
 
-export const STEP_MS = 140;
+export const STEP_MS = 160;
+
+/** Map path index → [row,col]; heaven → center. */
+export function posToCell(color, pos, paths) {
+  if (pos === 23) return [2, 2];
+  if (pos < 0 || !paths[color] || pos >= paths[color].length) return null;
+  return paths[color][pos];
+}
