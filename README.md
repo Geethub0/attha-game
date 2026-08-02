@@ -32,3 +32,13 @@ Open the URL Vite prints (with base `/attha-game/`).
 ## Deploy
 
 Pushes to `main` deploy via GitHub Pages (`.github/workflows/deploy.yml`).
+
+## Native (optional)
+
+```bash
+npm i @capacitor/core @capacitor/cli @capacitor/android
+npx cap add android
+npm run cap:android
+```
+
+See `LAUNCH.md`.

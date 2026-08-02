@@ -1,0 +1,8 @@
+{
+  "appId": "com.attha.game",
+  "appName": "Attha",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

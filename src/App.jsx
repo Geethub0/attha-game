@@ -27,6 +27,7 @@ import {
 } from './game/rules';
 import { findBestMove } from './game/ai';
 import { getIceServers } from './net/ice';
+import { buildStepPath, STEP_MS } from './game/path';
 
 function ModeBtn({ onClick, children, className }) {
   return (
@@ -98,7 +99,11 @@ export default function BoardGame() {
   const [showHowTo, setShowHowTo] = useState(false);
   const [soundOn, setSoundOn] = useState(() => !sfx.isMuted());
   const [lastMovedKey, setLastMovedKey] = useState(null);
+  const [isAnimating, setIsAnimating] = useState(false);
+  const [reconnectAvailable, setReconnectAvailable] = useState(false);
   const lastCpuConfig = useRef({});
+  const animToken = useRef(0);
+  const liveRef = useRef({});
 
   const toggleSound = () => {
     const next = !soundOn;
@@ -314,7 +319,17 @@ export default function BoardGame() {
         break;
       case 'disconnect':
         setConnectionStatus('disconnected');
-        setMessage('Opponent disconnected!');
+        setReconnectAvailable(true);
+        setMessage('Opponent disconnected — tap Reconnect');
+        break;
+      case 'requestSync':
+        // Host responds with full state
+        if (connectionRef.current?.open) {
+          sendGameState(connectionRef.current, 'stateUpdate', {
+            ...liveRef.current,
+            message: 'Reconnected — game resumed',
+          });
+        }
         break;
     }
   };
@@ -346,6 +361,7 @@ export default function BoardGame() {
 
       conn.on('open', () => {
         setConnectionStatus('connected');
+        setReconnectAvailable(false);
         setMessage('Opponent connected! Starting game...');
 
         // Initialize game
@@ -373,14 +389,16 @@ export default function BoardGame() {
 
       conn.on('close', () => {
         setConnectionStatus('disconnected');
-        setMessage('Opponent disconnected!');
+        setReconnectAvailable(true);
+        setMessage('Opponent disconnected — tap Reconnect');
       });
     });
 
     newPeer.on('error', () => {
       console.error('Peer error');
       setConnectionStatus('disconnected');
-      setMessage('Connection error. Try again.');
+      setReconnectAvailable(true);
+      setMessage('Connection error — tap Reconnect');
     });
 
     setPeer(newPeer);
@@ -401,6 +419,9 @@ export default function BoardGame() {
     setConnectionStatus('connecting');
     setIsHost(false);
     setMyColor('blue'); // Guest is always blue
+    const code = joinCode.trim().toUpperCase();
+    setJoinCode(code);
+    setRoomCode(code);
 
     try {
       const newPeer = new Peer(undefined, {
@@ -420,7 +441,7 @@ export default function BoardGame() {
     }, 15000); // 15 second timeout
 
     newPeer.on('open', () => {
-      const conn = newPeer.connect(`attha-${joinCode.toUpperCase()}`, {
+      const conn = newPeer.connect(`attha-${code}`, {
         reliable: true
       });
       connectionRef.current = conn;
@@ -429,6 +450,7 @@ export default function BoardGame() {
       conn.on('open', () => {
         clearTimeout(connectionTimeout);
         setConnectionStatus('connected');
+        setReconnectAvailable(false);
         setOnlineMode(true);
         setMessage('Connected! Waiting for game to start...');
       });
@@ -445,7 +467,8 @@ export default function BoardGame() {
       conn.on('close', () => {
         clearTimeout(connectionTimeout);
         setConnectionStatus('disconnected');
-        setMessage('Host disconnected!');
+        setReconnectAvailable(true);
+        setMessage('Host disconnected — tap Reconnect');
       });
     });
 
@@ -497,25 +520,130 @@ export default function BoardGame() {
     setIsHost(false);
     setOnlineMode(false);
     setMyColor(null);
+    setReconnectAvailable(false);
   };
+
+  /** Rejoin an online room after a drop (keeps board state). */
+  const reconnectOnline = () => {
+    if (!reconnectAvailable && connectionStatus === 'connected') return;
+    setReconnectAvailable(false);
+    setConnectionStatus('connecting');
+    setMessage('Reconnecting…');
+
+    if (peer) {
+      try { peer.destroy(); } catch { /* ignore */ }
+    }
+
+    if (isHost && roomCode) {
+      try {
+        const newPeer = new Peer(`attha-${roomCode}`, {
+          debug: 1,
+          config: { iceServers: getIceServers() },
+        });
+        newPeer.on('open', () => {
+          setConnectionStatus('waiting');
+          setMessage('Waiting for opponent to reconnect…');
+        });
+        newPeer.on('connection', (conn) => {
+          connectionRef.current = conn;
+          setConnection(conn);
+          conn.on('open', () => {
+            setConnectionStatus('connected');
+            setReconnectAvailable(false);
+            setMessage('Reconnected!');
+            sendGameState(conn, 'stateUpdate', {
+              ...liveRef.current,
+              message: 'Reconnected — game resumed',
+            });
+          });
+          conn.on('data', handlePeerMessage);
+          conn.on('close', () => {
+            setConnectionStatus('disconnected');
+            setReconnectAvailable(true);
+            setMessage('Opponent disconnected — tap Reconnect');
+          });
+        });
+        newPeer.on('error', () => {
+          setConnectionStatus('disconnected');
+          setReconnectAvailable(true);
+          setMessage('Reconnect failed — try again');
+        });
+        setPeer(newPeer);
+      } catch {
+        setConnectionStatus('disconnected');
+        setReconnectAvailable(true);
+        setMessage('Reconnect failed — try again');
+      }
+      return;
+    }
+
+    const code = (joinCode || roomCode || '').trim().toUpperCase();
+    if (!code) {
+      setMessage('Missing room code — leave and rejoin');
+      setReconnectAvailable(true);
+      return;
+    }
+    setJoinCode(code);
+    try {
+      const newPeer = new Peer(undefined, {
+        debug: 1,
+        config: { iceServers: getIceServers() },
+      });
+      newPeer.on('open', () => {
+        const conn = newPeer.connect(`attha-${code}`, { reliable: true });
+        connectionRef.current = conn;
+        setConnection(conn);
+        conn.on('open', () => {
+          setConnectionStatus('connected');
+          setReconnectAvailable(false);
+          setOnlineMode(true);
+          setMessage('Reconnected!');
+          sendGameState(conn, 'requestSync', {});
+        });
+        conn.on('data', handlePeerMessage);
+        conn.on('close', () => {
+          setConnectionStatus('disconnected');
+          setReconnectAvailable(true);
+          setMessage('Host disconnected — tap Reconnect');
+        });
+      });
+      newPeer.on('error', () => {
+        setConnectionStatus('disconnected');
+        setReconnectAvailable(true);
+        setMessage('Reconnect failed — try again');
+      });
+      setPeer(newPeer);
+    } catch {
+      setConnectionStatus('disconnected');
+      setReconnectAvailable(true);
+      setMessage('Reconnect failed — try again');
+    }
+  };
+
+  // Keep a live snapshot for reconnect / requestSync (avoid stale closures)
+  useEffect(() => {
+    liveRef.current = {
+      gameState,
+      hasKilled,
+      currentPlayer,
+      unusedRolls,
+      selectedRollIndex,
+      canRoll,
+      consecutiveBonusCount,
+      message,
+      winner,
+      diceResult,
+    };
+  }, [gameState, hasKilled, currentPlayer, unusedRolls, selectedRollIndex, canRoll, consecutiveBonusCount, message, winner, diceResult]);
 
   // Sync state to peer after local changes (only for host or when it's your turn)
   const syncStateToPeer = useCallback(() => {
     if (connectionRef.current && connectionRef.current.open && onlineMode) {
       sendGameState(connectionRef.current, 'stateUpdate', {
-        gameState,
-        hasKilled,
-        currentPlayer,
-        unusedRolls,
-        selectedRollIndex,
-        canRoll,
-        consecutiveBonusCount,
-        message,
-        winner,
-        diceResult
+        ...liveRef.current,
       });
     }
-  }, [gameState, hasKilled, currentPlayer, unusedRolls, selectedRollIndex, canRoll, consecutiveBonusCount, message, winner, diceResult, onlineMode, sendGameState]);
+  }, [onlineMode, sendGameState]);
 
   // Thin wrappers so call sites keep the same arity while rules stay pure
   const canMakeAnyMoveWithRolls = (color, rolls, killed) =>
@@ -528,7 +656,7 @@ export default function BoardGame() {
       setMessage("Wait for your turn!");
       return;
     }
-    if (isRolling || !canRoll || winner) return;
+    if (isRolling || isAnimating || !canRoll || winner) return;
 
     // Roll the cowrie dice
     const flips = Array(4).fill(0).map(() => Math.random() > 0.5 ? 1 : 0);
@@ -768,7 +896,7 @@ export default function BoardGame() {
 
   // Move selected coins with the selected roll
   const moveCoins = (coinIndices) => {
-    if (winner || selectedRollIndex === null) return;
+    if (winner || selectedRollIndex === null || isAnimating) return;
 
     const color = colors[currentPlayer];
     const numCoins = coinIndices.length;
@@ -892,26 +1020,20 @@ export default function BoardGame() {
       saveToUndoHistory();
     }
 
-    // Move all selected coins and track inner circle moves
+    // Prepare final state (applied after step animation)
     coinIndices.forEach(idx => {
       newState[color][idx].pos = newPos;
 
-      // Track moves within inner circle for recircling restriction
-      // If moving FROM inner circle position, increment innerMoves
       if (currentPos >= INNER_CIRCLE_START && currentPos < HEAVEN_POS) {
         newState[color][idx].innerMoves = (newState[color][idx].innerMoves || 0) + blocksToMove;
-      }
-      // If entering inner circle for the first time, reset innerMoves
-      else if (currentPos < INNER_CIRCLE_START && newPos >= INNER_CIRCLE_START) {
+      } else if (currentPos < INNER_CIRCLE_START && newPos >= INNER_CIRCLE_START) {
         newState[color][idx].innerMoves = 0;
       }
     });
 
-    // Check if landing on opponent's home square - auto-unstack there
     let landedOnOpponentHome = false;
     if (newPos >= 0 && newPos < paths[color].length) {
       const [landRow, landCol] = paths[color][newPos];
-      // Check if this is a home square that belongs to a different color
       const homeColors = {
         '4-2': 'yellow',
         '2-4': 'green',
@@ -924,115 +1046,122 @@ export default function BoardGame() {
       }
     }
 
-    // Stacks auto-break at opponent's home squares
-    // Otherwise stacks stay together
     if (landedOnOpponentHome) {
-      // Unstack when landing on opponent's home
-      coinIndices.forEach(idx => {
-        newState[color][idx].stacked = false;
-      });
+      coinIndices.forEach(idx => { newState[color][idx].stacked = false; });
     } else if (numCoins > 1) {
-      // Keep stacked when moving as a group
-      coinIndices.forEach(idx => {
-        newState[color][idx].stacked = true;
-      });
+      coinIndices.forEach(idx => { newState[color][idx].stacked = true; });
     } else {
-      // Single coin stays unstacked
-      coinIndices.forEach(idx => {
-        newState[color][idx].stacked = false;
-      });
+      coinIndices.forEach(idx => { newState[color][idx].stacked = false; });
     }
 
     const stackMsg = numCoins > 1
       ? ` (${numCoins} coins, ${blocksToMove} blocks each)`
       : '';
 
-    // Remove the used roll
     const newUnusedRolls = unusedRolls.filter((_, i) => i !== selectedRollIndex);
     setUnusedRolls(newUnusedRolls);
-
-    // Update unused bonus count after using a roll
     const newUnusedBonusCount = newUnusedRolls.filter(r => r === 4 || r === 8).length;
     setConsecutiveBonusCount(newUnusedBonusCount);
-
-    // Auto-select if only one roll remains
     if (newUnusedRolls.length === 1) {
       setSelectedRollIndex(0);
     } else {
       setSelectedRollIndex(null);
     }
+    setSelectedCoins([]);
 
-    // Check for reaching heaven
-    if (newPos === HEAVEN_POS) {
+    // Capture resolution against *current* board (before we move onto the square)
+    let killedOpponent = false;
+    if (newPos !== HEAVEN_POS) {
+      const [newRow, newCol] = paths[color][newPos];
+      if (!isSafeSquare(newRow, newCol)) {
+        const mixedColors = hasMultipleColors(newRow, newCol);
+        if (!mixedColors) {
+          const opponentCoins = getOpponentCoinsAtPosition(newRow, newCol, color);
+          if (opponentCoins.length > 0 && opponentCoins.length === numCoins) {
+            opponentCoins.forEach(opp => {
+              newState[opp.color][opp.coinIndex].pos = -1;
+              newState[opp.color][opp.coinIndex].stacked = false;
+            });
+            killedOpponent = true;
+          }
+        }
+      }
+    }
+
+    const applyFinal = () => {
+      if (killedOpponent) {
+        setHasKilled(prev => ({ ...prev, [color]: true }));
+      }
       setGameState(newState);
-      setSelectedCoins([]);
+      setIsAnimating(false);
 
-      const allInHeaven = newState[color].every(c => c.pos === HEAVEN_POS);
-      if (allInHeaven) {
-        setWinner(color);
-        setMessage(`${color.toUpperCase()} WINS!`);
-        setUnusedRolls([]);
-        sfx.playWin();
+      if (newPos === HEAVEN_POS) {
+        const allInHeaven = newState[color].every(c => c.pos === HEAVEN_POS);
+        if (allInHeaven) {
+          setWinner(color);
+          setMessage(`${color.toUpperCase()} WINS!`);
+          setUnusedRolls([]);
+          sfx.playWin();
+          return;
+        }
+        sfx.playMove();
+        setLastMovedKey(`${color}-${coinIndices.join(',')}-${newPos}`);
+        setMessage(`${numCoins > 1 ? numCoins + ' coins' : 'Coin'} reached heaven!`);
+        if (newUnusedRolls.length === 0 && !canRoll) {
+          setTimeout(() => nextTurn(), 1000);
+        }
+        return;
+      }
+
+      if (killedOpponent) {
+        setCanRoll(true);
+        sfx.playCapture();
+        setLastMovedKey(`${color}-${coinIndices.join(',')}-${newPos}`);
+        setMessage(`Captured opponent${stackMsg}! Roll again.`);
         return;
       }
 
       sfx.playMove();
       setLastMovedKey(`${color}-${coinIndices.join(',')}-${newPos}`);
-      setMessage(`${numCoins > 1 ? numCoins + ' coins' : 'Coin'} reached heaven!`);
-
       if (newUnusedRolls.length === 0 && !canRoll) {
+        setMessage(`Moved ${blocksToMove} blocks${stackMsg}!`);
         setTimeout(() => nextTurn(), 1000);
+      } else {
+        const rollsLeft = newUnusedRolls.length;
+        setMessage(`Moved ${blocksToMove} blocks${stackMsg}! ${rollsLeft > 0 ? `${rollsLeft} roll(s) left.` : ''}${canRoll ? ' Can roll again.' : ''}`);
       }
+    };
+
+    const steps = buildStepPath(currentPos, newPos, blocksToMove);
+    if (steps.length <= 1) {
+      applyFinal();
       return;
     }
 
-    // Check for collision with opponent
-    const [newRow, newCol] = paths[color][newPos];
-    let killedOpponent = false;
-
-    if (!isSafeSquare(newRow, newCol)) {
-      // Check if position has mixed colors (protected)
-      const mixedColors = hasMultipleColors(newRow, newCol);
-
-      if (!mixedColors) {
-        const opponentCoins = getOpponentCoinsAtPosition(newRow, newCol, color);
-
-        // Stack vs Stack rule: can only kill if stack sizes match
-        if (opponentCoins.length > 0 && opponentCoins.length === numCoins) {
-          opponentCoins.forEach(opp => {
-            newState[opp.color][opp.coinIndex].pos = -1;
-            newState[opp.color][opp.coinIndex].stacked = false;
-          });
-          killedOpponent = true;
-          setHasKilled(prev => ({ ...prev, [color]: true }));
-        }
+    setIsAnimating(true);
+    const token = ++animToken.current;
+    let i = 0;
+    const tick = () => {
+      if (animToken.current !== token) return;
+      if (i >= steps.length) {
+        applyFinal();
+        return;
       }
-      // If mixed colors, no capture happens - coins coexist safely
-    }
-
-    setGameState(newState);
-    setSelectedCoins([]);
-
-    if (killedOpponent) {
-      setCanRoll(true);
-      // Note: consecutiveBonusCount already updated above based on remaining unused rolls
-      sfx.playCapture();
-      setLastMovedKey(`${color}-${coinIndices.join(',')}-${newPos}`);
-      setMessage(`Captured opponent${stackMsg}! Roll again.`);
-      return;
-    }
-
-    if (newUnusedRolls.length === 0 && !canRoll) {
-      sfx.playMove();
-      setLastMovedKey(`${color}-${coinIndices.join(',')}-${newPos}`);
-      setMessage(`Moved ${blocksToMove} blocks${stackMsg}!`);
-      setTimeout(() => nextTurn(), 1000);
-    } else {
-      sfx.playMove();
-      setLastMovedKey(`${color}-${coinIndices.join(',')}-${newPos}`);
-      const rollsLeft = newUnusedRolls.length;
-      setMessage(`Moved ${blocksToMove} blocks${stackMsg}! ${rollsLeft > 0 ? `${rollsLeft} roll(s) left.` : ''}${canRoll ? ' Can roll again.' : ''}`);
-    }
+      const stepPos = steps[i];
+      setGameState(prev => {
+        const s = {
+          yellow: prev.yellow.map(c => ({ ...c })),
+          green: prev.green.map(c => ({ ...c })),
+          blue: prev.blue.map(c => ({ ...c })),
+          red: prev.red.map(c => ({ ...c })),
+        };
+        coinIndices.forEach(idx => { s[color][idx].pos = stepPos; });
+        return s;
+      });
+      i += 1;
+      setTimeout(tick, STEP_MS);
+    };
+    tick();
   };
 
   // Check if a coin is selected
@@ -1205,7 +1334,7 @@ export default function BoardGame() {
 
   // Effect to trigger computer turn
   useEffect(() => {
-    if (!playerCount || winner || isRolling) return;
+    if (!playerCount || winner || isRolling || isAnimating) return;
 
     const color = colors[currentPlayer];
     if (computerPlayers[color] && !isComputerThinking) {
@@ -1215,7 +1344,7 @@ export default function BoardGame() {
       return () => clearTimeout(timer);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- computerTakeTurn uses latest closure state
-  }, [currentPlayer, computerPlayers, canRoll, unusedRolls, winner, isComputerThinking, playerCount, colors, isRolling]);
+  }, [currentPlayer, computerPlayers, canRoll, unusedRolls, winner, isComputerThinking, playerCount, colors, isRolling, isAnimating]);
 
   // ============ END COMPUTER AI LOGIC ============
 
@@ -1533,6 +1662,26 @@ export default function BoardGame() {
         onRematch={onlineMode ? null : () => startGame(playerCount, lastCpuConfig.current)}
       />
       {showHowTo && <HowToPlay onClose={() => setShowHowTo(false)} />}
+
+      {onlineMode && (reconnectAvailable || connectionStatus === 'disconnected' || connectionStatus === 'connecting' || connectionStatus === 'waiting') && (
+        <div className="mb-2 flex w-full max-w-md items-center justify-between gap-2 rounded-xl border border-amber-600/40 bg-amber-950/80 px-3 py-2 text-sm text-amber-50">
+          <span className="truncate">
+            {connectionStatus === 'connected' ? 'Online' :
+             connectionStatus === 'connecting' ? 'Reconnecting…' :
+             connectionStatus === 'waiting' ? 'Waiting for opponent…' :
+             'Connection lost'}
+          </span>
+          {(reconnectAvailable || connectionStatus === 'disconnected') && (
+            <button
+              type="button"
+              onClick={reconnectOnline}
+              className="shrink-0 rounded-lg bg-teal-600 px-3 py-1.5 font-semibold text-white active:scale-95"
+            >
+              Reconnect
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Main Game Area - Mobile: board first, controls at bottom */}
       <div className="flex flex-col lg:flex-row gap-2 lg:gap-6 items-center lg:items-start w-full max-w-[100vw] overflow-hidden pb-36 lg:pb-0">
