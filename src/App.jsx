@@ -4,6 +4,29 @@ import Peer from 'peerjs';
 import HowToPlay from './components/HowToPlay';
 import WinOverlay from './components/WinOverlay';
 import * as sfx from './lib/sfx';
+import {
+  paths,
+  INNER_CIRCLE_START,
+  HEAVEN_POS,
+  startingSquares,
+  allColors,
+  colorClasses,
+  initialGameState,
+  emptyHasKilled,
+  emptyHasStarted,
+} from './game/constants';
+import {
+  isHome,
+  isHeaven,
+  isStartingSquare as isStartingSquareRule,
+  isInnerCircle,
+  isSafeSquare as isSafeSquareRule,
+  canMakeAnyMoveWithRolls as canMakeAnyMoveWithRollsRule,
+  canMoveInnerCircleCoin as canMoveInnerCircleCoinRule,
+  getValidDestination as getValidDestinationRule,
+} from './game/rules';
+import { findBestMove } from './game/ai';
+import { getIceServers } from './net/ice';
 
 function ModeBtn({ onClick, children, className }) {
   return (
@@ -18,100 +41,19 @@ function ModeBtn({ onClick, children, className }) {
 }
 
 export default function BoardGame() {
-  // Each color's path around the board
-  // Position 0 is the first square AFTER home
-  // Outer circle: positions 0-14 (15 squares)
-  // Inner circle: positions 15-22 (8 squares leading to heaven)
-  // Heaven: position 23
-  const paths = {
-    // Yellow: home [4,2], enters inner from [4,1], spirals through inner circle to heaven
-    // Outer (0-14): around the board edge
-    // Inner (15-22): [3,1]→[2,1]→[1,1]→[1,2]→[1,3]→[2,3]→[3,3]→[3,2]
-    // Heaven (23): [2,2]
-    yellow: [
-      [4,3],[4,4],[3,4],[2,4],[1,4],[0,4],[0,3],[0,2],  // 0-7
-      [0,1],[0,0],[1,0],[2,0],[3,0],[4,0],[4,1],        // 8-14 (enters inner after 14)
-      [3,1],[2,1],[1,1],[1,2],[1,3],[2,3],[3,3],[3,2]   // 15-22 inner circle, then 23=heaven [2,2]
-    ],
-    // Green: home [2,4], enters inner from [1,4], spirals through inner circle to heaven
-    // Outer (0-14): opposite direction - goes up first then around
-    // Inner (15-22): [3,3]→[3,2]→[3,1]→[2,1]→[1,1]→[1,2]→[1,3]→[2,3]
-    // Heaven (23): [2,2]
-    green: [
-      [1,4],[0,4],[0,3],[0,2],[0,1],[0,0],[1,0],[2,0],  // 0-7
-      [3,0],[4,0],[4,1],[4,2],[4,3],[4,4],[3,4],        // 8-14 (enters inner after 14)
-      [3,3],[3,2],[3,1],[2,1],[1,1],[1,2],[1,3],[2,3]   // 15-22 inner circle, then 23=heaven [2,2]
-    ],
-    // Blue: home [0,2], enters inner from [0,3], spirals through inner circle to heaven
-    // Outer (0-14): around the board edge
-    // Inner (15-22): [1,3]→[2,3]→[3,3]→[3,2]→[3,1]→[2,1]→[1,1]→[1,2]
-    // Heaven (23): [2,2]
-    blue: [
-      [0,1],[0,0],[1,0],[2,0],[3,0],[4,0],[4,1],[4,2],  // 0-7
-      [4,3],[4,4],[3,4],[2,4],[1,4],[0,4],[0,3],        // 8-14 (enters inner after 14)
-      [1,3],[2,3],[3,3],[3,2],[3,1],[2,1],[1,1],[1,2]   // 15-22 inner circle, then 23=heaven [2,2]
-    ],
-    // Red: home [2,0], enters inner from [1,0], spirals through inner circle to heaven
-    // Outer (0-14): around the board edge
-    // Inner (15-22): [1,1]→[1,2]→[1,3]→[2,3]→[3,3]→[3,2]→[3,1]→[2,1]
-    // Heaven (23): [2,2]
-    red: [
-      [3,0],[4,0],[4,1],[4,2],[4,3],[4,4],[3,4],[2,4],  // 0-7
-      [1,4],[0,4],[0,3],[0,2],[0,1],[0,0],[1,0],        // 8-14 (enters inner after 14)
-      [1,1],[1,2],[1,3],[2,3],[3,3],[3,2],[3,1],[2,1]   // 15-22 inner circle, then 23=heaven [2,2]
-    ]
-  };
-
-  // Inner circle starts at position 15 (after the 15 outer squares 0-14)
-  // Heaven is at position 23 (beyond position 22)
-  const INNER_CIRCLE_START = 15;
-  const HEAVEN_POS = 23;
-
-  // Starting positions for each color - these are safe zones
-  const startingSquares = {
-    yellow: [4, 2],
-    green: [2, 4],
-    blue: [0, 2],
-    red: [2, 0]
-  };
-
-  const allColors = ['yellow', 'green', 'blue', 'red'];
-  // 3D coin color classes with lighting effects
-  const colorClasses = {
-    yellow: 'bg-gradient-to-br from-yellow-200 via-yellow-400 to-amber-600 shadow-[0_3px_6px_rgba(0,0,0,0.4),inset_0_2px_4px_rgba(255,255,255,0.6),inset_0_-2px_4px_rgba(0,0,0,0.3)]',
-    green: 'bg-gradient-to-br from-green-300 via-green-500 to-emerald-700 shadow-[0_3px_6px_rgba(0,0,0,0.4),inset_0_2px_4px_rgba(255,255,255,0.6),inset_0_-2px_4px_rgba(0,0,0,0.3)]',
-    blue: 'bg-gradient-to-br from-blue-300 via-blue-500 to-indigo-700 shadow-[0_3px_6px_rgba(0,0,0,0.4),inset_0_2px_4px_rgba(255,255,255,0.6),inset_0_-2px_4px_rgba(0,0,0,0.3)]',
-    red: 'bg-gradient-to-br from-red-300 via-red-500 to-rose-700 shadow-[0_3px_6px_rgba(0,0,0,0.4),inset_0_2px_4px_rgba(255,255,255,0.6),inset_0_-2px_4px_rgba(0,0,0,0.3)]'
-  };
-
   const [playerCount, setPlayerCount] = useState(null);
   const [colors, setColors] = useState([]);
   const [currentPlayer, setCurrentPlayer] = useState(0);
 
   // innerMoves tracks how many positions a coin has moved within the inner circle
   // After 8 moves in inner circle (one full lap), recircling is restricted
-  const [gameState, setGameState] = useState({
-    yellow: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }],
-    green: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }],
-    blue: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }],
-    red: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }]
-  });
+  const [gameState, setGameState] = useState(() => initialGameState());
 
   // Track if each player has made at least one kill (required for inner circle)
-  const [hasKilled, setHasKilled] = useState({
-    yellow: false,
-    green: false,
-    blue: false,
-    red: false
-  });
+  const [hasKilled, setHasKilled] = useState(() => ({ ...emptyHasKilled }));
 
   // Track if each player has ever started (moved first coin out) - only need 1,4,8 once per game
-  const [hasStarted, setHasStarted] = useState({
-    yellow: false,
-    green: false,
-    blue: false,
-    red: false
-  });
+  const [hasStarted, setHasStarted] = useState(() => ({ ...emptyHasStarted }));
 
   const [diceResult, setDiceResult] = useState(null);
   const [message, setMessage] = useState('');
@@ -127,6 +69,7 @@ export default function BoardGame() {
   // Computer player settings
   const [computerPlayers, setComputerPlayers] = useState({}); // { color: true/false }
   const [isComputerThinking, setIsComputerThinking] = useState(false);
+  const [aiDifficulty, setAiDifficulty] = useState('normal'); // 'easy' | 'normal' | 'hard'
 
   // Undo history - stores last 2 game states
   const [undoHistory, setUndoHistory] = useState([]);
@@ -173,14 +116,9 @@ export default function BoardGame() {
     setComputerPlayers(cpuPlayers);
     setIsComputerThinking(false);
     setMessage(`${selectedColors[0]}'s turn! Roll the dice.`);
-    setGameState({
-      yellow: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }],
-      green: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }],
-      blue: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }],
-      red: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }]
-    });
-    setHasKilled({ yellow: false, green: false, blue: false, red: false });
-    setHasStarted({ yellow: false, green: false, blue: false, red: false });
+    setGameState(initialGameState());
+    setHasKilled({ ...emptyHasKilled });
+    setHasStarted({ ...emptyHasStarted });
     setDiceResult(null);
     setWinner(null);
     setSelectedCoins([]);
@@ -393,11 +331,7 @@ export default function BoardGame() {
       const newPeer = new Peer(`attha-${code}`, {
         debug: 2,
         config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-            { urls: 'stun:stun2.l.google.com:19302' }
-          ]
+          iceServers: getIceServers()
         }
       });
 
@@ -415,13 +349,8 @@ export default function BoardGame() {
         setMessage('Opponent connected! Starting game...');
 
         // Initialize game
-        const initialState = {
-          yellow: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }],
-          green: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }],
-          blue: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }],
-          red: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }]
-        };
-        const initialKilled = { yellow: false, green: false, blue: false, red: false };
+        const initialState = initialGameState();
+        const initialKilled = { ...emptyHasKilled };
 
         setPlayerCount(2);
         setColors(['yellow', 'blue']);
@@ -477,11 +406,7 @@ export default function BoardGame() {
       const newPeer = new Peer(undefined, {
         debug: 2,
         config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-            { urls: 'stun:stun2.l.google.com:19302' }
-          ]
+          iceServers: getIceServers()
         }
       });
 
@@ -592,161 +517,9 @@ export default function BoardGame() {
     }
   }, [gameState, hasKilled, currentPlayer, unusedRolls, selectedRollIndex, canRoll, consecutiveBonusCount, message, winner, diceResult, onlineMode, sendGameState]);
 
-  // Check if a position is in inner circle
-  const isInnerCircle = (pos) => pos >= INNER_CIRCLE_START && pos < HEAVEN_POS;
-
-  // Check if any coin (NOT in inner circle) can use the given roll value
-  // Used to determine if recircling should be allowed
-  const canAnyNonInnerCoinUseRoll = (color, rollValue, killed) => {
-    const playerCoins = gameState[color];
-
-    for (const coin of playerCoins) {
-      if (coin.pos === HEAVEN_POS) continue; // Skip coins in heaven
-      if (isInnerCircle(coin.pos)) continue; // Skip inner circle coins - we're checking non-inner only
-
-      // Check if coin at home can leave with this roll
-      if (coin.pos === -1) {
-        // First move of game needs 1,4,8. After that any roll works.
-        if (!hasStarted[color] && ![1, 4, 8].includes(rollValue)) continue;
-        const newPos = rollValue - 1;
-        // Check if landing position is valid (not entering inner without kill)
-        if (newPos < INNER_CIRCLE_START || killed) {
-          return true; // This coin can use the roll
-        }
-        continue;
-      }
-
-      // Coin is on outer circle (pos 0-14)
-      const newPos = coin.pos + rollValue;
-
-      // Check if move is valid
-      if (newPos > HEAVEN_POS) continue; // Would overshoot - can't use
-
-      // Entering inner circle requires kill
-      if (newPos >= INNER_CIRCLE_START && !killed) continue;
-
-      // Check if any inner circle coin can reach heaven exactly with this roll
-      // (those get priority over outer circle moves too)
-      // Actually, inner circle coins that CAN reach heaven should use the roll
-      // But that's handled separately - here we just check if outer/home coins can use it
-
-      return true; // This coin can use the roll
-    }
-
-    // Also check if any inner circle coin can reach heaven EXACTLY with this roll
-    for (const coin of playerCoins) {
-      if (!isInnerCircle(coin.pos)) continue;
-      const newPos = coin.pos + rollValue;
-      if (newPos === HEAVEN_POS) {
-        return true; // An inner circle coin can reach heaven exactly
-      }
-    }
-
-    return false;
-  };
-
-  // Check if player can make any valid move with given rolls
-  const canMakeAnyMoveWithRolls = (color, rolls, killed) => {
-    if (rolls.length === 0) return false;
-
-    const playerCoins = gameState[color];
-
-    // Group coins by position to handle stacks
-    const coinsByPos = {};
-    playerCoins.forEach((coin, idx) => {
-      if (coin.pos === HEAVEN_POS) return; // Skip coins in heaven
-      const key = coin.pos;
-      if (!coinsByPos[key]) coinsByPos[key] = [];
-      coinsByPos[key].push({ ...coin, coinIndex: idx });
-    });
-
-    // First pass: check for non-recircle moves (these have priority)
-    for (const posKey of Object.keys(coinsByPos)) {
-      const coinsAtPos = coinsByPos[posKey];
-      const pos = parseInt(posKey);
-
-      // Check stacked coins
-      const stackedCoins = coinsAtPos.filter(c => c.stacked);
-      const unstackedCoins = coinsAtPos.filter(c => !c.stacked);
-
-      // For stacked coins, roll must divide evenly by stack size
-      if (stackedCoins.length > 1) {
-        const stackSize = stackedCoins.length;
-        for (const roll of rolls) {
-          if (roll % stackSize !== 0) continue; // Roll doesn't divide evenly
-          const blocksToMove = roll / stackSize;
-          let newPos = pos + blocksToMove;
-
-          if (pos === -1) {
-            // Leaving home
-            if (hasStarted[color] || [1, 4, 8].includes(roll)) {
-              newPos = blocksToMove - 1;
-              if (newPos <= HEAVEN_POS && (newPos < INNER_CIRCLE_START || killed)) {
-                return true;
-              }
-            }
-          } else if (newPos <= HEAVEN_POS) {
-            const wasInOuter = pos < INNER_CIRCLE_START;
-            const enteringInnerOrHeaven = newPos >= INNER_CIRCLE_START;
-            if (!(wasInOuter && enteringInnerOrHeaven && !killed)) {
-              return true;
-            }
-          }
-        }
-      }
-
-      // For unstacked coins, any roll works (single coin)
-      for (const coin of unstackedCoins) {
-        if (coin.pos === -1) {
-          // Check if coin at home can leave
-          for (const roll of rolls) {
-            if (hasStarted[color] || [1, 4, 8].includes(roll)) {
-              const newPos = roll - 1;
-              if (newPos <= HEAVEN_POS && (newPos < INNER_CIRCLE_START || killed)) {
-                return true;
-              }
-            }
-          }
-        } else {
-          // Check if coin on board can move with any roll
-          for (const roll of rolls) {
-            let newPos = coin.pos + roll;
-            if (newPos > HEAVEN_POS) continue;
-            const wasInOuter = coin.pos < INNER_CIRCLE_START;
-            const enteringInnerOrHeaven = newPos >= INNER_CIRCLE_START;
-            if (wasInOuter && enteringInnerOrHeaven && !killed) continue;
-            return true;
-          }
-        }
-      }
-    }
-
-    // Second pass: check for recircle moves (only if no normal moves available)
-    for (const roll of rolls) {
-      for (const posKey of Object.keys(coinsByPos)) {
-        const coinsAtPos = coinsByPos[posKey];
-        const pos = parseInt(posKey);
-        if (!isInnerCircle(pos)) continue;
-
-        // Check stacked coins
-        const stackedCoins = coinsAtPos.filter(c => c.stacked);
-        if (stackedCoins.length > 1) {
-          if (roll % stackedCoins.length === 0) {
-            const blocksToMove = roll / stackedCoins.length;
-            if (pos + blocksToMove > HEAVEN_POS) return true;
-          }
-        }
-
-        // Check unstacked coins
-        const unstackedCoins = coinsAtPos.filter(c => !c.stacked);
-        for (const coin of unstackedCoins) {
-          if (coin.pos + roll > HEAVEN_POS) return true;
-        }
-      }
-    }
-
-    return false;
-  };
+  // Thin wrappers so call sites keep the same arity while rules stay pure
+  const canMakeAnyMoveWithRolls = (color, rolls, killed) =>
+    canMakeAnyMoveWithRollsRule(color, rolls, killed, gameState, hasStarted);
 
   // Cowrie shell dice (4 shells: 4 heads=8, 3=3, 2=2, 1=1, 0 heads=4)
   const rollDice = () => {
@@ -829,31 +602,10 @@ export default function BoardGame() {
     setTimeout(finishRoll, 550);
   };
 
-  const isHome = (row, col) => {
-    return (row === 4 && col === 2) || (row === 2 && col === 4) ||
-           (row === 0 && col === 2) || (row === 2 && col === 0);
-  };
-
-  const isHeaven = (row, col) => row === 2 && col === 2;
-
-  const isStartingSquare = (row, col) => {
-    for (const color of allColors) {
-      const [sr, sc] = startingSquares[color];
-      if (row === sr && col === sc) return true;
-    }
-    return false;
-  };
+  const isStartingSquare = (row, col) => isStartingSquareRule(row, col, startingSquares);
 
   // Check if a position is a safe zone
-  const isSafeSquare = (row, col) => {
-    if (isHome(row, col)) return true;
-    if (isHeaven(row, col)) return true;
-    for (const color of allColors) {
-      const [sr, sc] = startingSquares[color];
-      if (row === sr && col === sc) return true;
-    }
-    return false;
-  };
+  const isSafeSquare = (row, col) => isSafeSquareRule(row, col, startingSquares);
 
   // Check if position is safe for a color
   // Safe zones: all 4 home squares (any color), all 4 starting squares (same as homes), heaven
@@ -906,40 +658,8 @@ export default function BoardGame() {
   };
 
   // Get valid destination for a coin with the selected roll (for mobile UI)
-  const getValidDestination = (color, coinIndex, rollValue, numCoins = 1) => {
-    const coin = gameState[color][coinIndex];
-    const currentPos = coin.pos;
-
-    // Check if roll divides evenly for stacks
-    if (numCoins > 1 && rollValue % numCoins !== 0) return null;
-
-    const blocksToMove = numCoins > 1 ? rollValue / numCoins : rollValue;
-
-    // Leaving home
-    if (currentPos === -1) {
-      if (!hasStarted[color] && ![1, 4, 8].includes(rollValue)) return null;
-      const newPos = blocksToMove - 1;
-      if (newPos >= INNER_CIRCLE_START && !hasKilled[color]) return null;
-      return newPos;
-    }
-
-    // On board
-    let newPos = currentPos + blocksToMove;
-
-    // Inner circle wrap
-    if (newPos > HEAVEN_POS && currentPos >= INNER_CIRCLE_START) {
-      newPos = INNER_CIRCLE_START + ((currentPos - INNER_CIRCLE_START + blocksToMove) % 8);
-    } else if (newPos > HEAVEN_POS) {
-      return null; // Can't overshoot
-    }
-
-    // Inner circle restriction
-    if (currentPos < INNER_CIRCLE_START && newPos >= INNER_CIRCLE_START && !hasKilled[color]) {
-      return null;
-    }
-
-    return newPos;
-  };
+  const getValidDestination = (color, coinIndex, rollValue, numCoins = 1) =>
+    getValidDestinationRule(color, coinIndex, rollValue, numCoins, gameState, hasStarted, hasKilled);
 
   // Get coin status text for mobile panel
   const getCoinStatus = (color, coinIndex) => {
@@ -1035,35 +755,16 @@ export default function BoardGame() {
   };
 
   // Check if a coin in inner circle can move with given roll
-  // Recircling (wrapping around inner circle) is ONLY allowed when:
-  // 1. The roll would NOT land exactly on heaven, AND
-  // 2. No other coin (home/outer) can use this roll, AND
-  // 3. No other inner circle coin can reach heaven exactly with this roll
-  const canMoveInnerCircleCoin = (color, coinIdx, coinPos, rollValue) => {
-    const newPos = coinPos + rollValue;
-
-    // If this coin can reach heaven exactly, always allow
-    if (newPos === HEAVEN_POS) {
-      return true;
-    }
-
-    // If move wouldn't overshoot heaven, always allow (normal move within inner circle)
-    if (newPos < HEAVEN_POS) {
-      return true;
-    }
-
-    // At this point, the move would overshoot heaven (recircle case)
-    // Only allow recircling if NO other coin can use this roll
-    const canOtherCoinUseRoll = canAnyNonInnerCoinUseRoll(color, rollValue, hasKilled[color]);
-
-    if (canOtherCoinUseRoll) {
-      // Another coin can use this roll - don't allow recircling
-      return false;
-    }
-
-    // No other coin can use the roll - allow recircling
-    return true;
-  };
+  const canMoveInnerCircleCoin = (color, coinIdx, coinPos, rollValue) =>
+    canMoveInnerCircleCoinRule(
+      color,
+      coinIdx,
+      coinPos,
+      rollValue,
+      gameState,
+      hasStarted,
+      hasKilled[color]
+    );
 
   // Move selected coins with the selected roll
   const moveCoins = (coinIndices) => {
@@ -1433,139 +1134,6 @@ export default function BoardGame() {
 
   // ============ COMPUTER AI LOGIC ============
 
-  // Evaluate a potential move and return a score (higher is better)
-  const evaluateMove = (color, coinIndex, currentPos, newPos, rollValue, state, killed) => {
-    let score = 0;
-
-    // Reaching heaven is the best move
-    if (newPos === HEAVEN_POS) {
-      score += 1000;
-    }
-
-    // Moving closer to heaven is good
-    score += newPos * 5;
-
-    // Entering inner circle (if allowed) is good
-    if (currentPos < INNER_CIRCLE_START && newPos >= INNER_CIRCLE_START && killed) {
-      score += 100;
-    }
-
-    // Leaving home is important
-    if (currentPos === -1) {
-      score += 50;
-    }
-
-    // Check if we can capture an opponent
-    if (newPos >= 0 && newPos < paths[color].length) {
-      const [newRow, newCol] = paths[color][newPos];
-      if (!isSafeSquare(newRow, newCol)) {
-        // Check for opponent coins we can capture
-        for (const oppColor of allColors) {
-          if (oppColor === color) continue;
-          for (const oppCoin of state[oppColor]) {
-            if (oppCoin.pos >= 0 && oppCoin.pos < paths[oppColor].length) {
-              const [oppRow, oppCol] = paths[oppColor][oppCoin.pos];
-              if (oppRow === newRow && oppCol === newCol) {
-                // Can capture! High priority
-                score += 200;
-              }
-            }
-          }
-        }
-      }
-    }
-
-    // Avoid landing where we can be captured (if not safe)
-    if (newPos >= 0 && newPos < paths[color].length && newPos !== HEAVEN_POS) {
-      const [newRow, newCol] = paths[color][newPos];
-      if (!isSafeSquare(newRow, newCol)) {
-        // Check if opponents could capture us
-        for (const oppColor of allColors) {
-          if (oppColor === color) continue;
-          for (const oppCoin of state[oppColor]) {
-            if (oppCoin.pos >= 0 && oppCoin.pos < INNER_CIRCLE_START) {
-              // Check if opponent is within striking distance (1-8 moves)
-              const oppPath = paths[oppColor];
-              for (let dist = 1; dist <= 8; dist++) {
-                const oppNewPos = oppCoin.pos + dist;
-                if (oppNewPos < oppPath.length) {
-                  const [oppNewRow, oppNewCol] = oppPath[oppNewPos];
-                  if (oppNewRow === newRow && oppNewCol === newCol) {
-                    score -= 30; // Penalty for being in danger
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-
-    // Prefer moving coins that are further behind
-    if (currentPos >= 0) {
-      score += (HEAVEN_POS - currentPos) * 2;
-    }
-
-    return score;
-  };
-
-  // Find the best move for the computer
-  const findBestMove = (color, rolls, state, killed) => {
-    let bestMove = null;
-    let bestScore = -Infinity;
-
-    const playerCoins = state[color];
-
-    for (let rollIdx = 0; rollIdx < rolls.length; rollIdx++) {
-      const rollValue = rolls[rollIdx];
-
-      for (let coinIdx = 0; coinIdx < playerCoins.length; coinIdx++) {
-        const coin = playerCoins[coinIdx];
-        const currentPos = coin.pos;
-
-        // Skip coins in heaven
-        if (currentPos === HEAVEN_POS) continue;
-
-        let newPos;
-
-        // Check if coin can leave home
-        // First move of game needs 1,4,8. After that any roll works.
-        if (currentPos === -1) {
-          if (!hasStarted[color] && ![1, 4, 8].includes(rollValue)) continue;
-          newPos = rollValue - 1;
-        } else {
-          newPos = currentPos + rollValue;
-
-          // Inner circle coins wrap around if they overshoot heaven
-          if (newPos > HEAVEN_POS && currentPos >= INNER_CIRCLE_START) {
-            // Wrap around within inner circle (8 positions: 15-22)
-            newPos = INNER_CIRCLE_START + ((currentPos - INNER_CIRCLE_START + rollValue) % 8);
-          } else if (newPos > HEAVEN_POS) {
-            continue; // Outer circle can't overshoot
-          }
-        }
-
-        // Check inner circle entry restriction
-        const wasInOuter = currentPos >= 0 && currentPos < INNER_CIRCLE_START;
-        const enteringInner = newPos >= INNER_CIRCLE_START;
-        if (wasInOuter && enteringInner && !killed) continue;
-
-        // Check if leaving home would land in inner circle without kill
-        if (currentPos === -1 && newPos >= INNER_CIRCLE_START && !killed) continue;
-
-        // Valid move found - evaluate it
-        const score = evaluateMove(color, coinIdx, currentPos, newPos, rollValue, state, killed);
-
-        if (score > bestScore) {
-          bestScore = score;
-          bestMove = { rollIndex: rollIdx, coinIndex: coinIdx };
-        }
-      }
-    }
-
-    return bestMove;
-  };
-
   // Computer takes its turn
   const computerTakeTurn = () => {
     const color = colors[currentPlayer];
@@ -1585,7 +1153,15 @@ export default function BoardGame() {
 
     // If has rolls to use, find best move
     if (unusedRolls.length > 0) {
-      const bestMove = findBestMove(color, unusedRolls, gameState, hasKilled[color]);
+      const bestMove = findBestMove(
+        color,
+        unusedRolls,
+        gameState,
+        hasKilled[color],
+        hasStarted,
+        aiDifficulty,
+        { paths, isSafeSquare, allColors }
+      );
 
       if (bestMove) {
         setTimeout(() => {
@@ -1762,6 +1338,28 @@ export default function BoardGame() {
           </div>
 
           <div className="mb-5">
+            <h3 className="mb-2 flex items-center gap-2 text-sm font-medium text-amber-200/70">
+              <Bot size={16} className="text-emerald-400" /> AI difficulty
+            </h3>
+            <div className="flex flex-wrap gap-2">
+              {(['easy', 'normal', 'hard']).map((level) => (
+                <button
+                  key={level}
+                  type="button"
+                  onClick={() => { sfx.playTap(); setAiDifficulty(level); }}
+                  className={`rounded-xl px-4 py-2 text-sm font-semibold capitalize transition active:scale-[0.98] ${
+                    aiDifficulty === level
+                      ? 'bg-emerald-600 text-white ring-2 ring-emerald-300/50'
+                      : 'bg-black/30 text-amber-100/80 hover:bg-black/45'
+                  }`}
+                >
+                  {level}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mb-5">
             <h3 className="mb-2 text-sm font-medium text-amber-200/70">4 players · all colors</h3>
             <div className="flex flex-wrap gap-2">
               <ModeBtn onClick={() => startGame(4, {})} className="bg-sky-700 hover:bg-sky-600">
@@ -1870,13 +1468,8 @@ export default function BoardGame() {
     }
     cancelOnlineSetup();
     setPlayerCount(null);
-    setGameState({
-      yellow: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }],
-      green: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }],
-      blue: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }],
-      red: [{ pos: -1, id: 0, stacked: false, innerMoves: 0 }, { pos: -1, id: 1, stacked: false, innerMoves: 0 }, { pos: -1, id: 2, stacked: false, innerMoves: 0 }, { pos: -1, id: 3, stacked: false, innerMoves: 0 }]
-    });
-    setHasKilled({ yellow: false, green: false, blue: false, red: false });
+    setGameState(initialGameState());
+    setHasKilled({ ...emptyHasKilled });
     setWinner(null);
   };
 
