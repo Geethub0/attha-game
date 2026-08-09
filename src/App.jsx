@@ -4,6 +4,7 @@ import Peer from 'peerjs';
 import HowToPlay from './components/HowToPlay';
 import WinOverlay from './components/WinOverlay';
 import CowrieTray from './components/CowrieTray';
+import LocalSetup from './components/LocalSetup';
 import * as sfx from './lib/sfx';
 import {
   paths,
@@ -73,6 +74,7 @@ export default function BoardGame() {
   const [computerPlayers, setComputerPlayers] = useState({}); // { color: true/false }
   const [isComputerThinking, setIsComputerThinking] = useState(false);
   const [aiDifficulty, setAiDifficulty] = useState('normal'); // 'easy' | 'normal' | 'hard'
+  const [menuView, setMenuView] = useState('home'); // 'home' | 'local'
 
   // Undo history - stores last 2 game states
   const [undoHistory, setUndoHistory] = useState([]);
@@ -117,14 +119,16 @@ export default function BoardGame() {
     if (next) sfx.playTap();
   };
 
-  const startGame = (numPlayers, cpuPlayers = {}) => {
+  const startGame = (numPlayers, cpuPlayers = {}, difficulty = null) => {
     lastCpuConfig.current = cpuPlayers;
+    if (difficulty) setAiDifficulty(difficulty);
     const selectedColors = numPlayers === 2 ? ['yellow', 'blue'] : allColors;
     setPlayerCount(numPlayers);
     setColors(selectedColors);
     setCurrentPlayer(0);
     setComputerPlayers(cpuPlayers);
     setIsComputerThinking(false);
+    setMenuView('home');
     setMessage(`${selectedColors[0]}'s turn! Roll the dice.`);
     setGameState(initialGameState());
     setHasKilled({ ...emptyHasKilled });
@@ -1495,64 +1499,26 @@ export default function BoardGame() {
           </div>
         </div>
 
-        <div className="relative z-10 w-full max-w-lg rounded-2xl border border-amber-700/35 bg-[#2a1c14]/95 p-5 shadow-2xl backdrop-blur sm:p-7">
-          <h2 className="mb-4 flex items-center justify-center gap-2 text-lg font-semibold text-amber-50">
-            <Users size={22} className="text-amber-400" /> Play
+        <div className="relative z-10 w-full max-w-lg rounded-2xl border border-teal-800/40 bg-[#1a282c]/95 p-5 shadow-2xl backdrop-blur sm:p-7">
+          {menuView === 'local' ? (
+            <LocalSetup
+              onStart={(n, cpu, diff) => startGame(n, cpu, diff)}
+              onBack={() => setMenuView('home')}
+            />
+          ) : (
+            <>
+          <h2 className="mb-4 flex items-center justify-center gap-2 text-lg font-semibold text-teal-50">
+            <Users size={22} className="text-teal-300" /> Play
           </h2>
 
-          <div className="mb-5">
-            <h3 className="mb-2 text-sm font-medium text-amber-200/70">2 players · Yellow vs Blue</h3>
-            <div className="flex flex-wrap gap-2">
-              <ModeBtn onClick={() => startGame(2, {})} className="bg-sky-700 hover:bg-sky-600">
-                <User size={16} /> vs <User size={16} /> Local
-              </ModeBtn>
-              <ModeBtn onClick={() => startGame(2, { blue: true })} className="bg-emerald-700 hover:bg-emerald-600">
-                <User size={16} /> vs <Bot size={16} /> AI
-              </ModeBtn>
-              <ModeBtn onClick={() => startGame(2, { yellow: true, blue: true })} className="bg-amber-800 hover:bg-amber-700">
-                <Bot size={16} /> Watch
-              </ModeBtn>
-            </div>
-          </div>
+          <ModeBtn
+            onClick={() => setMenuView('local')}
+            className="mb-5 w-full justify-center bg-teal-700 hover:bg-teal-600 py-4 text-base"
+          >
+            <Users size={18} /> Local game
+          </ModeBtn>
 
-          <div className="mb-5">
-            <h3 className="mb-2 flex items-center gap-2 text-sm font-medium text-amber-200/70">
-              <Bot size={16} className="text-emerald-400" /> AI difficulty
-            </h3>
-            <div className="flex flex-wrap gap-2">
-              {(['easy', 'normal', 'hard']).map((level) => (
-                <button
-                  key={level}
-                  type="button"
-                  onClick={() => { sfx.playTap(); setAiDifficulty(level); }}
-                  className={`rounded-xl px-4 py-2 text-sm font-semibold capitalize transition active:scale-[0.98] ${
-                    aiDifficulty === level
-                      ? 'bg-emerald-600 text-white ring-2 ring-emerald-300/50'
-                      : 'bg-black/30 text-amber-100/80 hover:bg-black/45'
-                  }`}
-                >
-                  {level}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="mb-5">
-            <h3 className="mb-2 text-sm font-medium text-amber-200/70">4 players · all colors</h3>
-            <div className="flex flex-wrap gap-2">
-              <ModeBtn onClick={() => startGame(4, {})} className="bg-sky-700 hover:bg-sky-600">
-                All human
-              </ModeBtn>
-              <ModeBtn onClick={() => startGame(4, { green: true, blue: true, red: true })} className="bg-emerald-700 hover:bg-emerald-600">
-                You vs 3 AI
-              </ModeBtn>
-              <ModeBtn onClick={() => startGame(4, { yellow: true, green: true, blue: true, red: true })} className="bg-amber-800 hover:bg-amber-700">
-                Watch 4 AI
-              </ModeBtn>
-            </div>
-          </div>
-
-          <div className="mb-5 border-t border-amber-800/50 pt-4">
+          <div className="mb-5 border-t border-teal-900/50 pt-4">
             <h3 className="mb-2 flex items-center gap-2 text-sm font-medium text-amber-200/70">
               <Wifi size={16} className="text-teal-400" /> Online (P2P)
             </h3>
@@ -1628,10 +1594,12 @@ export default function BoardGame() {
           <button
             type="button"
             onClick={() => setShowHowTo(true)}
-            className="mt-4 w-full text-center text-sm text-amber-200/50 underline-offset-2 hover:text-amber-100 hover:underline"
+            className="mt-4 w-full text-center text-sm text-teal-200/45 underline-offset-2 hover:text-teal-100 hover:underline"
           >
             How to play Attha
           </button>
+            </>
+          )}
         </div>
 
         {showHowTo && <HowToPlay onClose={() => setShowHowTo(false)} />}
@@ -1693,7 +1661,7 @@ export default function BoardGame() {
             </>
           )}
           <button
-            onClick={onlineMode ? leaveOnlineGame : () => setPlayerCount(null)}
+            onClick={onlineMode ? leaveOnlineGame : () => { setMenuView('home'); setPlayerCount(null); }}
             className="rounded-lg bg-white/15 p-1.5 text-xs font-bold text-white sm:px-4 sm:py-2"
           >
             <span className="sm:hidden">X</span>
@@ -1715,7 +1683,7 @@ export default function BoardGame() {
         winner={winner}
         onMenu={() => {
           if (onlineMode) leaveOnlineGame();
-          else setPlayerCount(null);
+          else { setMenuView('home'); setPlayerCount(null); }
         }}
         onRematch={onlineMode ? null : () => startGame(playerCount, lastCpuConfig.current)}
       />
