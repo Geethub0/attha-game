@@ -1613,6 +1613,7 @@ export default function BoardGame() {
       sendGameState(connectionRef.current, 'disconnect', {});
     }
     cancelOnlineSetup();
+    setMenuView('home');
     setPlayerCount(null);
     setGameState(initialGameState());
     setHasKilled({ ...emptyHasKilled });
