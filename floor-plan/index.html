@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>30×90 Plot Floor Plan Sketcher</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ink: #1a2420;
+      --muted: #5a6b63;
+      --line: #c8d4cc;
+      --paper: #f3efe6;
+      --plot: #e8f0ea;
+      --build: #fffdf8;
+      --accent: #2f6b4f;
+      --accent-soft: #d7ebe0;
+      --road: #d9dde0;
+      --shadow: 0 12px 40px rgba(26, 36, 32, 0.08);
+      --room-living: #c5e0d4;
+      --room-kitchen: #f0d9b8;
+      --room-bed: #d4dce8;
+      --room-bath: #cfe4ef;
+      --room-dining: #e8d9c8;
+      --room-pooja: #ead4c8;
+      --room-stair: #ddd6ce;
+      --room-store: #d8d4c8;
+      --room-park: #cfd8c8;
+      --room-garden: #b9d4b0;
+      --room-utility: #e0d6c4;
+      --room-balcony: #d0e4dc;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      font-family: "DM Sans", sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(ellipse 80% 50% at 10% 0%, #e4efe8 0%, transparent 55%),
+        radial-gradient(ellipse 60% 40% at 100% 20%, #efe6d8 0%, transparent 50%),
+        var(--paper);
+    }
+
+    .wrap {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 1.25rem 1rem 3rem;
+    }
+
+    header {
+      display: grid;
+      gap: 0.75rem;
+      margin-bottom: 1.5rem;
+    }
+
+    header h1 {
+      font-family: Fraunces, Georgia, serif;
+      font-weight: 600;
+      font-size: clamp(1.75rem, 4vw, 2.4rem);
+      margin: 0;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+    }
+
+    header p {
+      margin: 0;
+      max-width: 42rem;
+      color: var(--muted);
+      font-size: 1.05rem;
+      line-height: 1.5;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(240px, 280px) 1fr;
+      gap: 1.25rem;
+      align-items: start;
+    }
+
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: rgba(255, 253, 248, 0.9);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 1rem;
+      box-shadow: var(--shadow);
+    }
+
+    .panel h2 {
+      font-family: Fraunces, Georgia, serif;
+      font-size: 1.1rem;
+      margin: 0 0 0.75rem;
+      font-weight: 600;
+    }
+
+    .panel h3 {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 1rem 0 0.5rem;
+      font-weight: 600;
+    }
+
+    .presets {
+      display: grid;
+      gap: 0.5rem;
+    }
+
+    button, .btn {
+      font: inherit;
+      border: 1px solid var(--line);
+      background: #fff;
+      color: var(--ink);
+      border-radius: 10px;
+      padding: 0.55rem 0.75rem;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    }
+
+    button:hover, .btn:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    button:active { transform: scale(0.98); }
+
+    button.primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+
+    button.primary:hover { filter: brightness(1.05); background: var(--accent); }
+
+    button.ghost {
+      background: transparent;
+      width: 100%;
+    }
+
+    .room-list {
+      display: grid;
+      gap: 0.4rem;
+    }
+
+    .room-chip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.45rem 0.6rem;
+      border-radius: 8px;
+      border: 1px dashed transparent;
+      font-size: 0.9rem;
+      cursor: grab;
+      user-select: none;
+    }
+
+    .room-chip:active { cursor: grabbing; }
+    .room-chip span.dims { color: var(--muted); font-size: 0.78rem; }
+
+    .hint {
+      font-size: 0.82rem;
+      color: var(--muted);
+      line-height: 1.45;
+      margin: 0.75rem 0 0;
+    }
+
+    .canvas-shell {
+      display: grid;
+      gap: 0.75rem;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+    }
+
+    .toolbar .spacer { flex: 1; }
+
+    .meta {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .stage-wrap {
+      overflow: auto;
+      border-radius: 16px;
+      border: 1px solid var(--line);
+      background:
+        linear-gradient(180deg, #eef2f0 0%, #e6ebe8 100%);
+      box-shadow: var(--shadow);
+      padding: 1rem;
+    }
+
+    .stage {
+      position: relative;
+      width: max-content;
+      margin: 0 auto;
+    }
+
+    .north {
+      text-align: center;
+      font-size: 0.75rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 0.4rem;
+      font-weight: 600;
+    }
+
+    .plot {
+      position: relative;
+      width: calc(30 * var(--scale));
+      height: calc(90 * var(--scale));
+      background: var(--plot);
+      border: 2px solid var(--ink);
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,0.4);
+      --scale: 8px;
+    }
+
+    .road {
+      position: absolute;
+      left: -2px;
+      right: -2px;
+      top: calc(-8 * var(--scale));
+      height: calc(7 * var(--scale));
+      background:
+        repeating-linear-gradient(
+          90deg,
+          #c5cbd0 0 18px,
+          #b8bfc5 18px 36px
+        );
+      border: 2px solid #9aa3aa;
+      border-bottom: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #4a545c;
+      font-size: 0.72rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .setback {
+      position: absolute;
+      border: 1.5px dashed rgba(47, 107, 79, 0.45);
+      pointer-events: none;
+    }
+
+    .dim-label {
+      position: absolute;
+      font-size: 0.68rem;
+      color: var(--muted);
+      font-weight: 600;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    .room {
+      position: absolute;
+      border: 1.5px solid rgba(26, 36, 32, 0.55);
+      border-radius: 2px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 0.2rem;
+      cursor: grab;
+      user-select: none;
+      overflow: hidden;
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,0.35);
+      min-width: 4px;
+      min-height: 4px;
+    }
+
+    .room:active { cursor: grabbing; }
+    .room.selected {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+      z-index: 5;
+    }
+
+    .room .name {
+      font-weight: 600;
+      font-size: clamp(0.55rem, 1.6vw, 0.8rem);
+      line-height: 1.15;
+    }
+
+    .room .size {
+      font-size: clamp(0.5rem, 1.3vw, 0.68rem);
+      color: rgba(26, 36, 32, 0.7);
+      margin-top: 0.15rem;
+    }
+
+    .room .handle {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      width: 12px;
+      height: 12px;
+      background: var(--accent);
+      cursor: nwse-resize;
+      border-radius: 2px 0 0 0;
+      opacity: 0;
+    }
+
+    .room.selected .handle { opacity: 1; }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem 0.85rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .legend i {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      margin-right: 0.3rem;
+      vertical-align: -1px;
+      border: 1px solid rgba(0,0,0,0.15);
+    }
+
+    .notes {
+      margin-top: 0.5rem;
+    }
+
+    .notes ul {
+      margin: 0.4rem 0 0;
+      padding-left: 1.1rem;
+      color: var(--muted);
+      font-size: 0.88rem;
+      line-height: 1.45;
+    }
+
+    .sel-info {
+      font-size: 0.85rem;
+      background: var(--accent-soft);
+      border-radius: 10px;
+      padding: 0.6rem 0.75rem;
+      margin-top: 0.75rem;
+      display: none;
+    }
+
+    .sel-info.show { display: block; }
+
+    .sel-info label {
+      display: grid;
+      gap: 0.25rem;
+      margin-top: 0.45rem;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .sel-info input {
+      font: inherit;
+      padding: 0.35rem 0.5rem;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      color: var(--ink);
+    }
+
+    .actions-row {
+      display: flex;
+      gap: 0.4rem;
+      margin-top: 0.55rem;
+    }
+
+    .actions-row button { flex: 1; text-align: center; font-size: 0.82rem; }
+
+    @media print {
+      body { background: #fff; }
+      .panel, .toolbar, header p { display: none !important; }
+      .layout { grid-template-columns: 1fr; }
+      .stage-wrap { box-shadow: none; border: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>30×90 ft plot sketcher</h1>
+      <p>
+        Rough floor plan for a deep, narrow plot. Drag rooms, resize from the
+        corner handle, try a preset, then nudge until the zones feel right.
+      </p>
+    </header>
+
+    <div class="layout">
+      <aside class="panel">
+        <h2>Layouts</h2>
+        <div class="presets">
+          <button type="button" data-preset="classic" class="primary">Classic family (G+0)</button>
+          <button type="button" data-preset="open">Open living + rear beds</button>
+          <button type="button" data-preset="rental">Front shop / rental + home</button>
+          <button type="button" data-preset="clear" class="ghost">Clear plot</button>
+        </div>
+
+        <h3>Add room (drag onto plot)</h3>
+        <div class="room-list" id="palette"></div>
+
+        <div class="sel-info" id="selInfo">
+          <strong>Selected room</strong>
+          <label>Name <input id="selName" /></label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.4rem">
+            <label>Width (ft) <input id="selW" type="number" min="3" max="30" step="0.5" /></label>
+            <label>Depth (ft) <input id="selD" type="number" min="3" max="90" step="0.5" /></label>
+          </div>
+          <div class="actions-row">
+            <button type="button" id="bringFront">Front</button>
+            <button type="button" id="sendBack">Back</button>
+            <button type="button" id="deleteRoom">Delete</button>
+          </div>
+        </div>
+
+        <p class="hint">
+          Plot is <strong>30 ft wide × 90 ft deep</strong> (road at top).
+          Dashed line = suggested setbacks (front 10′, sides 3′, rear 8′).
+          Click a room to edit sizes. Grid snaps to 1 ft.
+        </p>
+
+        <div class="notes">
+          <h3>How to decide</h3>
+          <ul>
+            <li>Public rooms near the road; bedrooms toward the rear for quiet.</li>
+            <li>Kitchen next to dining; utility / wash near kitchen or rear.</li>
+            <li>Keep a clear path from entrance → living → dining → kitchen.</li>
+            <li>Stair near the center if you may add a first floor later.</li>
+            <li>Leave some open yard — light and drying space matter on a deep plot.</li>
+          </ul>
+        </div>
+      </aside>
+
+      <section class="canvas-shell">
+        <div class="toolbar panel" style="padding:0.65rem 0.85rem">
+          <span class="meta" id="coverage">Built area: —</span>
+          <div class="spacer"></div>
+          <button type="button" id="zoomOut" title="Zoom out">−</button>
+          <button type="button" id="zoomIn" title="Zoom in">+</button>
+          <button type="button" id="printBtn">Print / PDF</button>
+        </div>
+
+        <div class="stage-wrap">
+          <div class="stage">
+            <div class="north">↑ Road / front ↑</div>
+            <div class="plot" id="plot" style="--scale: 8px">
+              <div class="road">Street</div>
+              <div class="setback" id="setback"></div>
+              <span class="dim-label" style="left:50%;top:-1.4rem;transform:translateX(-50%)">30 ft</span>
+              <span class="dim-label" style="left:-2.4rem;top:50%;transform:translateY(-50%) rotate(-90deg)">90 ft</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="legend panel" style="padding:0.65rem 0.85rem">
+          <span><i style="background:var(--room-living)"></i>Living</span>
+          <span><i style="background:var(--room-dining)"></i>Dining</span>
+          <span><i style="background:var(--room-kitchen)"></i>Kitchen</span>
+          <span><i style="background:var(--room-bed)"></i>Bedroom</span>
+          <span><i style="background:var(--room-bath)"></i>Bath</span>
+          <span><i style="background:var(--room-garden)"></i>Garden / yard</span>
+          <span><i style="background:var(--room-park)"></i>Parking</span>
+          <span><i style="background:var(--room-stair)"></i>Stair / lobby</span>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const SCALE_DEFAULT = 8;
+    let scale = SCALE_DEFAULT;
+    const PLOT_W = 30;
+    const PLOT_D = 90;
+
+    const SETBACK = { front: 10, side: 3, rear: 8 };
+
+    const COLORS = {
+      living: "var(--room-living)",
+      dining: "var(--room-dining)",
+      kitchen: "var(--room-kitchen)",
+      bed: "var(--room-bed)",
+      bath: "var(--room-bath)",
+      pooja: "var(--room-pooja)",
+      stair: "var(--room-stair)",
+      store: "var(--room-store)",
+      park: "var(--room-park)",
+      garden: "var(--room-garden)",
+      utility: "var(--room-utility)",
+      balcony: "var(--room-balcony)",
+    };
+
+    const PALETTE = [
+      { name: "Living", w: 12, d: 14, type: "living" },
+      { name: "Dining", w: 10, d: 10, type: "dining" },
+      { name: "Kitchen", w: 8, d: 10, type: "kitchen" },
+      { name: "Master bed", w: 12, d: 14, type: "bed" },
+      { name: "Bedroom", w: 10, d: 12, type: "bed" },
+      { name: "Bathroom", w: 5, d: 8, type: "bath" },
+      { name: "Pooja", w: 5, d: 5, type: "pooja" },
+      { name: "Stair / lobby", w: 8, d: 10, type: "stair" },
+      { name: "Store", w: 5, d: 6, type: "store" },
+      { name: "Parking", w: 10, d: 16, type: "park" },
+      { name: "Front garden", w: 24, d: 8, type: "garden" },
+      { name: "Rear yard", w: 24, d: 12, type: "garden" },
+      { name: "Utility", w: 6, d: 8, type: "utility" },
+      { name: "Balcony", w: 8, d: 4, type: "balcony" },
+    ];
+
+    /** Rooms: { id, name, x, y, w, d, type } in feet; x from left, y from front (road) */
+    let rooms = [];
+    let selectedId = null;
+    let zCounter = 1;
+
+    const plot = document.getElementById("plot");
+    const setbackEl = document.getElementById("setback");
+    const paletteEl = document.getElementById("palette");
+    const coverageEl = document.getElementById("coverage");
+    const selInfo = document.getElementById("selInfo");
+    const selName = document.getElementById("selName");
+    const selW = document.getElementById("selW");
+    const selD = document.getElementById("selD");
+
+    function ft(n) {
+      return Math.round(n * 2) / 2;
+    }
+
+    function clampRoom(r) {
+      r.w = Math.max(3, Math.min(PLOT_W, ft(r.w)));
+      r.d = Math.max(3, Math.min(PLOT_D, ft(r.d)));
+      r.x = Math.max(0, Math.min(PLOT_W - r.w, ft(r.x)));
+      r.y = Math.max(0, Math.min(PLOT_D - r.d, ft(r.y)));
+      return r;
+    }
+
+    function uid() {
+      return "r" + Math.random().toString(36).slice(2, 9);
+    }
+
+    function updateSetback() {
+      setbackEl.style.left = SETBACK.side * scale + "px";
+      setbackEl.style.top = SETBACK.front * scale + "px";
+      setbackEl.style.width = (PLOT_W - SETBACK.side * 2) * scale + "px";
+      setbackEl.style.height = (PLOT_D - SETBACK.front - SETBACK.rear) * scale + "px";
+    }
+
+    function builtArea() {
+      const outdoor = new Set(["garden", "park", "balcony"]);
+      return rooms
+        .filter((r) => !outdoor.has(r.type))
+        .reduce((sum, r) => sum + r.w * r.d, 0);
+    }
+
+    function updateCoverage() {
+      const area = Math.round(builtArea());
+      coverageEl.textContent =
+        `Built (approx): ${area} sq ft · Plot: ${PLOT_W * PLOT_D} sq ft · Rooms: ${rooms.length}`;
+    }
+
+    function renderRooms() {
+      plot.querySelectorAll(".room").forEach((el) => el.remove());
+      const sorted = [...rooms].sort((a, b) => (a.z || 0) - (b.z || 0));
+      for (const r of sorted) {
+        const el = document.createElement("div");
+        el.className = "room" + (r.id === selectedId ? " selected" : "");
+        el.dataset.id = r.id;
+        el.style.left = r.x * scale + "px";
+        el.style.top = r.y * scale + "px";
+        el.style.width = r.w * scale + "px";
+        el.style.height = r.d * scale + "px";
+        el.style.background = COLORS[r.type] || "#ddd";
+        el.style.zIndex = String(r.z || 1);
+        el.innerHTML =
+          `<div class="name">${escapeHtml(r.name)}</div>` +
+          `<div class="size">${r.w}×${r.d} ft</div>` +
+          `<div class="handle" title="Resize"></div>`;
+        plot.appendChild(el);
+        bindRoomEvents(el, r);
+      }
+      updateCoverage();
+      syncSelPanel();
+    }
+
+    function escapeHtml(s) {
+      return String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function selectRoom(id) {
+      selectedId = id;
+      renderRooms();
+    }
+
+    function syncSelPanel() {
+      const r = rooms.find((x) => x.id === selectedId);
+      if (!r) {
+        selInfo.classList.remove("show");
+        return;
+      }
+      selInfo.classList.add("show");
+      selName.value = r.name;
+      selW.value = r.w;
+      selD.value = r.d;
+    }
+
+    function bindRoomEvents(el, room) {
+      const handle = el.querySelector(".handle");
+
+      el.addEventListener("pointerdown", (e) => {
+        if (e.target === handle) return;
+        e.preventDefault();
+        selectRoom(room.id);
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const origX = room.x;
+        const origY = room.y;
+        el.setPointerCapture(e.pointerId);
+
+        function move(ev) {
+          const dx = (ev.clientX - startX) / scale;
+          const dy = (ev.clientY - startY) / scale;
+          room.x = origX + dx;
+          room.y = origY + dy;
+          clampRoom(room);
+          el.style.left = room.x * scale + "px";
+          el.style.top = room.y * scale + "px";
+          el.querySelector(".size").textContent = `${room.w}×${room.d} ft`;
+        }
+        function up() {
+          el.releasePointerCapture(e.pointerId);
+          el.removeEventListener("pointermove", move);
+          el.removeEventListener("pointerup", up);
+          renderRooms();
+        }
+        el.addEventListener("pointermove", move);
+        el.addEventListener("pointerup", up);
+      });
+
+      handle.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        selectRoom(room.id);
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const origW = room.w;
+        const origD = room.d;
+        handle.setPointerCapture(e.pointerId);
+
+        function move(ev) {
+          room.w = origW + (ev.clientX - startX) / scale;
+          room.d = origD + (ev.clientY - startY) / scale;
+          clampRoom(room);
+          el.style.width = room.w * scale + "px";
+          el.style.height = room.d * scale + "px";
+          el.querySelector(".size").textContent = `${room.w}×${room.d} ft`;
+          syncSelPanel();
+        }
+        function up() {
+          handle.releasePointerCapture(e.pointerId);
+          handle.removeEventListener("pointermove", move);
+          handle.removeEventListener("pointerup", up);
+          renderRooms();
+        }
+        handle.addEventListener("pointermove", move);
+        handle.addEventListener("pointerup", up);
+      });
+    }
+
+    function addRoom(template, x = 3, y = 10) {
+      const r = clampRoom({
+        id: uid(),
+        name: template.name,
+        type: template.type,
+        w: template.w,
+        d: template.d,
+        x,
+        y,
+        z: ++zCounter,
+      });
+      rooms.push(r);
+      selectRoom(r.id);
+    }
+
+    function loadPreset(name) {
+      if (name === "clear") {
+        rooms = [];
+        selectedId = null;
+        renderRooms();
+        return;
+      }
+
+      if (name === "classic") {
+        // Front parking/garden, living, dining+kitchen mid, 3 beds rear, stair center
+        rooms = [
+          { id: uid(), name: "Parking / porch", type: "park", x: 3, y: 0, w: 12, d: 10, z: 1 },
+          { id: uid(), name: "Front garden", type: "garden", x: 15, y: 0, w: 12, d: 10, z: 1 },
+          { id: uid(), name: "Living", type: "living", x: 3, y: 10, w: 14, d: 14, z: 2 },
+          { id: uid(), name: "Pooja", type: "pooja", x: 17, y: 10, w: 5, d: 5, z: 2 },
+          { id: uid(), name: "Guest bath", type: "bath", x: 22, y: 10, w: 5, d: 8, z: 2 },
+          { id: uid(), name: "Stair / lobby", type: "stair", x: 17, y: 15, w: 10, d: 9, z: 2 },
+          { id: uid(), name: "Dining", type: "dining", x: 3, y: 24, w: 12, d: 10, z: 2 },
+          { id: uid(), name: "Kitchen", type: "kitchen", x: 15, y: 24, w: 12, d: 10, z: 2 },
+          { id: uid(), name: "Utility", type: "utility", x: 15, y: 34, w: 6, d: 6, z: 2 },
+          { id: uid(), name: "Store", type: "store", x: 21, y: 34, w: 6, d: 6, z: 2 },
+          { id: uid(), name: "Master bed", type: "bed", x: 3, y: 40, w: 12, d: 14, z: 2 },
+          { id: uid(), name: "Master bath", type: "bath", x: 15, y: 40, w: 5, d: 8, z: 2 },
+          { id: uid(), name: "Bedroom 2", type: "bed", x: 3, y: 54, w: 12, d: 12, z: 2 },
+          { id: uid(), name: "Bedroom 3", type: "bed", x: 15, y: 48, w: 12, d: 12, z: 2 },
+          { id: uid(), name: "Common bath", type: "bath", x: 15, y: 60, w: 5, d: 8, z: 2 },
+          { id: uid(), name: "Rear yard", type: "garden", x: 3, y: 68, w: 24, d: 14, z: 1 },
+        ];
+      } else if (name === "open") {
+        rooms = [
+          { id: uid(), name: "Front setback / lawn", type: "garden", x: 3, y: 0, w: 24, d: 10, z: 1 },
+          { id: uid(), name: "Living + dining", type: "living", x: 3, y: 10, w: 24, d: 18, z: 2 },
+          { id: uid(), name: "Kitchen", type: "kitchen", x: 3, y: 28, w: 10, d: 12, z: 2 },
+          { id: uid(), name: "Utility", type: "utility", x: 13, y: 28, w: 6, d: 8, z: 2 },
+          { id: uid(), name: "Powder room", type: "bath", x: 19, y: 28, w: 5, d: 7, z: 2 },
+          { id: uid(), name: "Stair", type: "stair", x: 19, y: 35, w: 8, d: 10, z: 2 },
+          { id: uid(), name: "Master bed", type: "bed", x: 3, y: 42, w: 14, d: 14, z: 2 },
+          { id: uid(), name: "Master bath", type: "bath", x: 17, y: 45, w: 6, d: 8, z: 2 },
+          { id: uid(), name: "Bedroom 2", type: "bed", x: 3, y: 56, w: 12, d: 12, z: 2 },
+          { id: uid(), name: "Bedroom 3", type: "bed", x: 15, y: 56, w: 12, d: 12, z: 2 },
+          { id: uid(), name: "Bath", type: "bath", x: 3, y: 68, w: 5, d: 6, z: 2 },
+          { id: uid(), name: "Rear yard", type: "garden", x: 3, y: 74, w: 24, d: 10, z: 1 },
+        ];
+      } else if (name === "rental") {
+        rooms = [
+          { id: uid(), name: "Shop / rental unit", type: "living", x: 3, y: 0, w: 24, d: 18, z: 2 },
+          { id: uid(), name: "Shop bath", type: "bath", x: 22, y: 12, w: 5, d: 6, z: 3 },
+          { id: uid(), name: "Passage / stair", type: "stair", x: 3, y: 18, w: 8, d: 10, z: 2 },
+          { id: uid(), name: "Courtyard", type: "garden", x: 11, y: 18, w: 16, d: 10, z: 1 },
+          { id: uid(), name: "Family living", type: "living", x: 3, y: 28, w: 14, d: 14, z: 2 },
+          { id: uid(), name: "Dining", type: "dining", x: 17, y: 28, w: 10, d: 10, z: 2 },
+          { id: uid(), name: "Kitchen", type: "kitchen", x: 17, y: 38, w: 10, d: 10, z: 2 },
+          { id: uid(), name: "Pooja", type: "pooja", x: 3, y: 42, w: 5, d: 5, z: 2 },
+          { id: uid(), name: "Master bed", type: "bed", x: 3, y: 48, w: 12, d: 14, z: 2 },
+          { id: uid(), name: "Bath", type: "bath", x: 15, y: 48, w: 5, d: 8, z: 2 },
+          { id: uid(), name: "Bedroom 2", type: "bed", x: 3, y: 62, w: 12, d: 12, z: 2 },
+          { id: uid(), name: "Bedroom 3", type: "bed", x: 15, y: 58, w: 12, d: 12, z: 2 },
+          { id: uid(), name: "Rear yard", type: "garden", x: 3, y: 74, w: 24, d: 10, z: 1 },
+        ];
+      }
+
+      rooms.forEach((r) => clampRoom(r));
+      selectedId = rooms[0]?.id || null;
+      zCounter = rooms.length + 1;
+      renderRooms();
+    }
+
+    // Palette
+    for (const item of PALETTE) {
+      const chip = document.createElement("div");
+      chip.className = "room-chip";
+      chip.draggable = true;
+      chip.style.background = COLORS[item.type];
+      chip.innerHTML = `<span>${item.name}</span><span class="dims">${item.w}×${item.d}</span>`;
+      chip.addEventListener("dragstart", (e) => {
+        e.dataTransfer.setData("application/json", JSON.stringify(item));
+        e.dataTransfer.effectAllowed = "copy";
+      });
+      chip.addEventListener("click", () => addRoom(item));
+      paletteEl.appendChild(chip);
+    }
+
+    plot.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    });
+
+    plot.addEventListener("drop", (e) => {
+      e.preventDefault();
+      const raw = e.dataTransfer.getData("application/json");
+      if (!raw) return;
+      const item = JSON.parse(raw);
+      const rect = plot.getBoundingClientRect();
+      const x = (e.clientX - rect.left) / scale - item.w / 2;
+      const y = (e.clientY - rect.top) / scale - item.d / 2;
+      addRoom(item, x, y);
+    });
+
+    plot.addEventListener("pointerdown", (e) => {
+      if (e.target === plot || e.target === setbackEl) {
+        selectedId = null;
+        renderRooms();
+      }
+    });
+
+    document.querySelectorAll("[data-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => loadPreset(btn.dataset.preset));
+    });
+
+    selName.addEventListener("change", () => {
+      const r = rooms.find((x) => x.id === selectedId);
+      if (r) {
+        r.name = selName.value.trim() || r.name;
+        renderRooms();
+      }
+    });
+
+    function applySelSize() {
+      const r = rooms.find((x) => x.id === selectedId);
+      if (!r) return;
+      r.w = Number(selW.value) || r.w;
+      r.d = Number(selD.value) || r.d;
+      clampRoom(r);
+      renderRooms();
+    }
+    selW.addEventListener("change", applySelSize);
+    selD.addEventListener("change", applySelSize);
+
+    document.getElementById("deleteRoom").addEventListener("click", () => {
+      rooms = rooms.filter((x) => x.id !== selectedId);
+      selectedId = null;
+      renderRooms();
+    });
+
+    document.getElementById("bringFront").addEventListener("click", () => {
+      const r = rooms.find((x) => x.id === selectedId);
+      if (r) {
+        r.z = ++zCounter;
+        renderRooms();
+      }
+    });
+
+    document.getElementById("sendBack").addEventListener("click", () => {
+      const r = rooms.find((x) => x.id === selectedId);
+      if (r) {
+        r.z = 0;
+        renderRooms();
+      }
+    });
+
+    function setScale(next) {
+      scale = Math.max(5, Math.min(14, next));
+      plot.style.setProperty("--scale", scale + "px");
+      updateSetback();
+      renderRooms();
+    }
+
+    document.getElementById("zoomIn").addEventListener("click", () => setScale(scale + 1));
+    document.getElementById("zoomOut").addEventListener("click", () => setScale(scale - 1));
+    document.getElementById("printBtn").addEventListener("click", () => window.print());
+
+    updateSetback();
+    loadPreset("classic");
+  </script>
+</body>
+</html>
